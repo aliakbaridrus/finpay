@@ -222,13 +222,18 @@ class MidtransService {
     return 'Basic ${base64Encode(bytes)}';
   }
 
-  /// Membuat transaksi baru ke Midtrans Sandbox dan mengembalikan Snap Token / VA.
+  /// Membuat transaksi baru ke Midtrans Sandbox.
+  ///
+  /// Memanggil Core API `POST /v2/charge` terlebih dahulu agar transaksi
+  /// langsung muncul di **Dashboard Midtrans Sandbox → Transaction List**,
+  /// lalu fallback ke Snap API / simulator lokal jika jaringan tidak tersedia.
   Future<MidtransOrderResult> createSnapTransaction({
     required String userId,
     required String customerName,
     required String customerPhone,
     required int amount,
     required String paymentMethod,
+    String? customerEmail,
   }) async {
     final timestamp = DateTime.now().millisecondsSinceEpoch.toString();
     final orderId = 'FPX-${timestamp.substring(timestamp.length - 8)}';
@@ -241,6 +246,112 @@ class MidtransService {
         serverKey.startsWith('SB-Mid-server-');
 
     if (isRealSandboxKey) {
+      final email = (customerEmail != null && customerEmail.trim().isNotEmpty)
+          ? customerEmail.trim()
+          : 'user@finpay.id';
+
+      // 1. Panggil Core API /v2/charge agar langsung tercatat di Transaction List Midtrans Sandbox
+      try {
+        final lowerMethod = paymentMethod.toLowerCase();
+        final Map<String, dynamic> chargePayload = {
+          'transaction_details': {
+            'order_id': orderId,
+            'gross_amount': amount,
+          },
+          'customer_details': {
+            'first_name': customerName,
+            'phone': customerPhone,
+            'email': email,
+          },
+        };
+
+        if (lowerMethod.contains('bca')) {
+          chargePayload['payment_type'] = 'bank_transfer';
+          chargePayload['bank_transfer'] = {'bank': 'bca'};
+        } else if (lowerMethod.contains('bni')) {
+          chargePayload['payment_type'] = 'bank_transfer';
+          chargePayload['bank_transfer'] = {'bank': 'bni'};
+        } else if (lowerMethod.contains('bri')) {
+          chargePayload['payment_type'] = 'bank_transfer';
+          chargePayload['bank_transfer'] = {'bank': 'bri'};
+        } else if (lowerMethod.contains('permata')) {
+          chargePayload['payment_type'] = 'permata';
+        } else if (lowerMethod.contains('mandiri')) {
+          chargePayload['payment_type'] = 'echannel';
+          chargePayload['echannel'] = {
+            'bill_info1': 'FinPay:',
+            'bill_info2': 'Pembayaran FinPay',
+          };
+        } else {
+          // GoPay / QRIS / Kartu Kredit Sandbox -> gunakan gopay agar langsung muncul di Dashboard
+          chargePayload['payment_type'] = 'gopay';
+        }
+
+        final chargeResp = await http
+            .post(
+              Uri.parse('$_apiSandboxBaseUrl/charge'),
+              headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'Authorization': _basicAuthHeader,
+              },
+              body: jsonEncode(chargePayload),
+            )
+            .timeout(const Duration(seconds: 6));
+
+        if (chargeResp.statusCode == 200 || chargeResp.statusCode == 201) {
+          final data = jsonDecode(chargeResp.body) as Map<String, dynamic>;
+          final statusCode = data['status_code']?.toString() ?? '';
+          if (statusCode == '201' || statusCode == '200') {
+            String resolvedVa = vaNumber;
+            final vaList = data['va_numbers'];
+            if (vaList is List && vaList.isNotEmpty) {
+              final first = vaList.first;
+              if (first is Map<String, dynamic> &&
+                  first['va_number'] != null) {
+                resolvedVa = first['va_number'].toString();
+              }
+            } else if (data['permata_va_number'] != null) {
+              resolvedVa = data['permata_va_number'].toString();
+            } else if (data['bill_key'] != null) {
+              resolvedVa = data['bill_key'].toString();
+            }
+
+            String resolvedUrl =
+                'https://dashboard.sandbox.midtrans.com/transactions';
+            final actions = data['actions'];
+            if (actions is List) {
+              for (final a in actions) {
+                if (a is Map<String, dynamic> &&
+                    a['name'] == 'generate-qr-code' &&
+                    a['url'] != null) {
+                  resolvedUrl = a['url'].toString();
+                  break;
+                }
+              }
+            }
+
+            final result = MidtransOrderResult(
+              orderId: orderId,
+              userId: userId,
+              amount: amount,
+              paymentMethod: paymentMethod,
+              snapToken: (data['transaction_id'] as String?) ?? 'core-$orderId',
+              redirectUrl: resolvedUrl,
+              vaNumber: resolvedVa,
+              status: 'settlement',
+              createdAt: DateTime.now(),
+            );
+            _ordersCache[orderId] = result;
+            _publishOrders();
+            return result;
+          }
+        }
+      } catch (_) {
+        // Lanjut coba Snap API atau fallback lokal jika proxy Web belum aktif.
+      }
+
+      // 2. Fallback Snap API (/snap/v1/transactions)
       try {
         final payload = {
           'transaction_details': {
@@ -250,13 +361,14 @@ class MidtransService {
           'customer_details': {
             'first_name': customerName,
             'phone': customerPhone,
+            'email': email,
           },
           'item_details': [
             {
-              'id': 'TOPUP-FINPAY',
+              'id': 'FINPAY-TRX',
               'price': amount,
               'quantity': 1,
-              'name': 'Top Up FinPay ($paymentMethod)',
+              'name': 'FinPay ($paymentMethod)',
             }
           ],
         };
@@ -292,7 +404,7 @@ class MidtransService {
           return result;
         }
       } catch (_) {
-        // Fallback ke simulasi lokal Sandbox jika tidak ada internet / key belum diatur.
+        // Fallback ke simulasi lokal Sandbox jika tidak ada internet / proxy belum aktif.
       }
     }
 
