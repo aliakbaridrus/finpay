@@ -6,6 +6,7 @@ import '../../../core/theme/app_text_styles.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../data/dummy/dummy_data.dart';
 import '../../../data/services/wallet_service.dart';
+import '../widgets/finpay_pin_verification_sheet.dart';
 import '../widgets/finpay_receipt_dialog.dart';
 import '../widgets/midtrans_snap_simulator_dialog.dart';
 
@@ -59,6 +60,16 @@ class _TransferActionSheetState extends State<TransferActionSheet> {
     final timeFormatted = TimeOfDay.now().format(context);
     final nav = Navigator.of(context);
     final rootContext = nav.context;
+
+    final pinVerified = await showFinPayPinVerificationSheet(
+      context,
+      title: 'Masukkan PIN FinPay',
+      subtitle: _isBankTransfer
+          ? 'Konfirmasi Transfer Bank ke $recipient'
+          : 'Konfirmasi Transfer Sesama FinPay ke $recipient',
+      amountText: CurrencyFormatter.rupiah(amount),
+    );
+    if (!pinVerified || !mounted) return;
 
     MidtransSnapBridgeResult? bridgeResult;
     if (_isBankTransfer) {
