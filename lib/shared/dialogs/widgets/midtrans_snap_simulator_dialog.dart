@@ -169,6 +169,7 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
       userId: FirebaseFirestoreConfig.defaultUserId,
       customerName: activeUser.fullName,
       customerPhone: activeUser.phoneNumber,
+      customerEmail: activeUser.email,
       amount: widget.amount,
       paymentMethod: methodLabel,
     );
