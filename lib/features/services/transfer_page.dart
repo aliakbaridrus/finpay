@@ -7,6 +7,7 @@ import '../../core/utils/currency_formatter.dart';
 import '../../data/dummy/dummy_data.dart';
 import '../../data/models/wallet_model.dart';
 import '../../data/services/wallet_service.dart';
+import '../../shared/dialogs/widgets/finpay_pin_verification_sheet.dart';
 import '../../shared/dialogs/widgets/finpay_receipt_dialog.dart';
 import '../../shared/dialogs/widgets/midtrans_snap_simulator_dialog.dart';
 import '../../shared/widgets/app_card.dart';
@@ -122,7 +123,18 @@ class _TransferPageState extends State<TransferPage>
     final isBankTransfer = _tabController.index == 1;
     MidtransSnapBridgeResult? bridgeResult;
 
-    // Popup jembatan Midtrans Snap hanya untuk tab 'Ke Rekening Bank'.
+    // 1. Verifikasi PIN Keamanan 6-Digit FinPay sebelum mengeksekusi transfer
+    final pinVerified = await showFinPayPinVerificationSheet(
+      context,
+      title: 'Masukkan PIN FinPay',
+      subtitle: isBankTransfer
+          ? 'Konfirmasi Transfer Bank ke $recipient'
+          : 'Konfirmasi Transfer Sesama FinPay ke $recipient',
+      amountText: CurrencyFormatter.rupiah(amount),
+    );
+    if (!pinVerified || !mounted) return;
+
+    // 2. Popup jembatan Midtrans Snap hanya untuk tab 'Ke Rekening Bank'.
     // Untuk 'Ke Sesama FinPay', transfer langsung memotong FinPay Cash & masuk ke penerima.
     if (isBankTransfer) {
       bridgeResult = await showMidtransSnapSimulator(
