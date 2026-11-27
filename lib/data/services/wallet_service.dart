@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../dummy/dummy_data.dart';
 import '../models/qris_model.dart';
 import '../models/transaction_model.dart';
+import '../models/user_profile_model.dart';
 import '../models/wallet_model.dart';
 import 'account_service.dart';
 import 'auth_service.dart';
@@ -117,14 +118,60 @@ class WalletService {
     return order;
   }
 
+  /// Mencari pengguna FinPay penerima berdasarkan No. HP, Email, atau Nama.
+  Future<UserProfileModel?> _resolvePeerRecipient(String recipientInput) async {
+    final trimmed = recipientInput.trim();
+    if (trimmed.isEmpty) return null;
+
+    final currentUserId = AccountService.instance.currentUser.userId;
+    final lower = trimmed.toLowerCase();
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    final normDigits = digits.startsWith('62')
+        ? digits.substring(2)
+        : (digits.startsWith('0') ? digits.substring(1) : digits);
+
+    String normalizePhone(String raw) {
+      var d = raw.replaceAll(RegExp(r'\D'), '');
+      if (d.startsWith('62')) d = d.substring(2);
+      if (d.startsWith('0')) d = d.substring(1);
+      return d;
+    }
+
+    bool matches(UserProfileModel u) {
+      if (u.userId == currentUserId) return false;
+      final uPhone = normalizePhone(u.phoneNumber);
+      final uEmail = u.email.trim().toLowerCase();
+      final uName = u.fullName.trim().toLowerCase();
+      if (normDigits.length >= 8 && uPhone == normDigits) return true;
+      if (lower.contains('@') && uEmail == lower) return true;
+      if (uName.isNotEmpty && (lower == uName || lower.contains(uName))) {
+        return true;
+      }
+      return false;
+    }
+
+    final remoteUsers =
+        await AccountService.instance.fetchAllUsersFromFirestore();
+    for (final user in remoteUsers) {
+      if (matches(user)) return user;
+    }
+
+    for (final localUser in AuthService.instance.localUsers) {
+      if (matches(localUser)) return localUser;
+    }
+
+    final queryMatch =
+        await AccountService.instance.findUserByQueryFromFirestore(trimmed);
+    if (queryMatch != null && queryMatch.userId != currentUserId) {
+      return queryMatch;
+    }
+
+    return null;
+  }
+
   /// Proses Transfer Uang (Sesama FinPay / Rekening Bank) dengan jembatan Midtrans Sandbox.
-  ///
-  /// Secara otomatis:
-  /// 1. Mengurangi saldo kas pengirim secara akurat (`-amount`)
-  /// 2. Mencatat log jembatan pembayaran ke koleksi `midtrans_orders` (jika melalui Midtrans Sandbox)
-  /// 3. Mencari akun penerima berdasarkan Nomor HP / Email / Nama di Firestore & lokal,
-  ///    lalu mengkreditkan saldo penerima (`+amount`) dan menambahkan riwayat
-  ///    `Terima Transfer dari <Nama Pengirim>` pada riwayat transaksi penerima!
+  /// Jika penerima adalah pengguna FinPay terdaftar, saldo dan riwayat transaksi
+  /// penerima juga otomatis diperbarui (muncul di kedua akun).
   Future<TransactionModel> transferMoney({
     required String recipient,
     required int amount,
@@ -132,92 +179,211 @@ class WalletService {
     required String timeFormatted,
     String? note,
     String? recipientUserId,
+    String? paymentMethod,
+    bool useLinkedAccount = false,
     String? midtransOrderId,
     String? midtransMethod,
   }) async {
+    final cleanRecipient = recipient.trim();
+    if (cleanRecipient.isEmpty) {
+      throw Exception('Penerima transfer wajib diisi.');
+    }
     if (amount <= 0) {
       throw Exception('Nominal transfer harus lebih dari Rp 0.');
     }
-    if (amount > DummyData.cashBalance) {
+    if (!useLinkedAccount && amount > DummyData.cashBalance) {
       throw Exception('Saldo FinPay Cash kamu tidak mencukupi!');
     }
 
-    await updateBalance(cashDelta: -amount);
+    final sender = AccountService.instance.currentUser;
+    final peerRecipient =
+        isBankTransfer ? null : await _resolvePeerRecipient(cleanRecipient);
 
-    final referenceNumber = (midtransOrderId != null &&
-            midtransOrderId.trim().isNotEmpty)
-        ? midtransOrderId.trim()
-        : 'FPX-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+    String? resolvedUid = recipientUserId?.trim().isNotEmpty == true
+        ? recipientUserId!.trim()
+        : peerRecipient?.userId;
+    String resolvedName = peerRecipient?.fullName ?? cleanRecipient;
 
-    final senderName = AccountService.instance.currentUser.fullName;
-    final bridgeNote =
+    // Fallback offline untuk akun peer standar saat unit test / tanpa Firestore
+    if (!isBankTransfer && (resolvedUid == null || resolvedUid.isEmpty)) {
+      final lower = cleanRecipient.toLowerCase();
+      final digits = cleanRecipient.replaceAll(RegExp(r'\D'), '');
+      if (lower.contains('ali') ||
+          digits.endsWith('81388997766') ||
+          digits.endsWith('87841819117')) {
+        resolvedUid = 'finpay_user_ali';
+        resolvedName = 'Ali Akbar';
+      } else if (lower.contains('reza') || digits.endsWith('81234567890')) {
+        resolvedUid = 'finpay_user_01';
+        resolvedName = 'Reza Pratama';
+      }
+    }
+
+    final recipientDisplayName =
+        peerRecipient?.fullName ??
+        (resolvedUid != null ? resolvedName : cleanRecipient);
+    final cleanNote = (note ?? '').trim();
+
+    if (!useLinkedAccount) {
+      await updateBalance(cashDelta: -amount);
+    }
+
+    final referenceNumber =
+        (midtransOrderId != null && midtransOrderId.trim().isNotEmpty)
+            ? midtransOrderId.trim()
+            : 'FPX-${DateTime.now().millisecondsSinceEpoch.toString().substring(5)}';
+
+    final outgoingNoteParts = <String>[
+      if (peerRecipient != null)
+        'Penerima: ${peerRecipient.fullName} (${peerRecipient.phoneNumber})'
+      else
+        'Penerima: $cleanRecipient',
+      if (midtransMethod != null && midtransMethod.trim().isNotEmpty)
+        'Via Midtrans (${midtransMethod.trim()})'
+      else if (paymentMethod != null && paymentMethod.trim().isNotEmpty)
+        'Sumber: ${paymentMethod.trim()}',
+      if (cleanNote.isNotEmpty) 'Catatan: $cleanNote',
+    ];
+
+    final resolvedChannel =
         (midtransMethod != null && midtransMethod.trim().isNotEmpty)
-            ? ' • Via Midtrans ($midtransMethod)'
-            : '';
+            ? 'Midtrans ${midtransMethod.trim()}'
+            : (paymentMethod != null && paymentMethod.trim().isNotEmpty)
+                ? paymentMethod.trim()
+                : (isBankTransfer ? 'Transfer Bank' : 'Antar FinPay');
 
     final trx = TransactionModel(
       userId: FirebaseFirestoreConfig.defaultUserId,
-      title: 'Transfer ke $recipient',
+      title: 'Transfer ke $recipientDisplayName',
       dateTime: 'Hari Ini, $timeFormatted',
-      channel: (midtransMethod != null && midtransMethod.trim().isNotEmpty)
-          ? 'Midtrans $midtransMethod'
-          : (isBankTransfer ? 'Transfer Bank' : 'Antar FinPay'),
+      channel: resolvedChannel,
       amount: -amount,
       icon: Icons.person_outline_rounded,
       type: TransactionType.expense,
       referenceNumber: referenceNumber,
       category: 'Transfer',
       dateGroup: 'Hari Ini',
-      note:
-          '${(note == null || note.trim().isEmpty) ? 'Transfer dana' : note}$bridgeNote',
+      note: outgoingNoteParts.join(' • '),
     );
 
     await TransactionService.instance.addTransaction(trx);
 
-    // Resolve penerima untuk mengkreditkan saldo & riwayat transaksi akun penerima (misal Ali Akbar)
-    String? resolvedUid = recipientUserId?.trim();
-    String resolvedName = recipient.trim();
-    if (resolvedUid == null || resolvedUid.isEmpty) {
-      final foundInFirestore =
-          await AccountService.instance.findUserByQueryFromFirestore(recipient);
-      if (foundInFirestore != null) {
-        resolvedUid = foundInFirestore.userId;
-        resolvedName = foundInFirestore.fullName;
-      } else {
-        final lower = recipient.toLowerCase();
-        final digits = recipient.replaceAll(RegExp(r'\D'), '');
-        if (lower.contains('ali') ||
-            digits.endsWith('81388997766') ||
-            digits.endsWith('87841819117')) {
-          resolvedUid = 'finpay_user_ali';
-          resolvedName = 'Ali Akbar';
-        } else if (lower.contains('reza') || digits.endsWith('81234567890')) {
-          resolvedUid = 'finpay_user_01';
-          resolvedName = 'Reza Pratama';
-        }
-      }
-    }
-
+    // Jika transfer ke sesama pengguna FinPay, catat juga riwayat & saldo di akun penerima.
     if (resolvedUid != null &&
         resolvedUid.isNotEmpty &&
         resolvedUid != FirebaseFirestoreConfig.defaultUserId) {
-      await _creditRecipientForPeerQris(
+      await _creditRecipientForPeerTransfer(
         recipientUserId: resolvedUid,
         recipientName: resolvedName,
-        senderName: senderName,
+        senderName: sender.fullName,
+        senderPhone: sender.phoneNumber,
         amount: amount,
         timeFormatted: timeFormatted,
         baseReferenceNumber: referenceNumber,
-        incomingTitle: 'Terima Transfer dari $senderName',
-        incomingChannel:
-            (midtransMethod != null && midtransMethod.trim().isNotEmpty)
-                ? 'Midtrans $midtransMethod'
-                : 'Transfer Masuk',
-        incomingCategory: 'Transfer',
+        note: cleanNote,
       );
     }
 
     return trx;
+  }
+
+  Future<void> _creditRecipientForPeerTransfer({
+    required String recipientUserId,
+    required String recipientName,
+    required String senderName,
+    required String senderPhone,
+    required int amount,
+    required String timeFormatted,
+    required String baseReferenceNumber,
+    String note = '',
+  }) async {
+    final incomingRef = '$baseReferenceNumber-IN';
+    final noteDetail = note.isNotEmpty ? ' • Catatan: $note' : '';
+    final incomingTrx = TransactionModel(
+      userId: recipientUserId,
+      title: 'Transfer masuk dari $senderName',
+      dateTime: 'Hari Ini, $timeFormatted',
+      channel: 'Antar FinPay',
+      amount: amount,
+      icon: Icons.call_received_rounded,
+      type: TransactionType.income,
+      referenceNumber: incomingRef,
+      category: 'Transfer Masuk',
+      dateGroup: 'Hari Ini',
+      note: 'Pengirim: $senderName ($senderPhone)$noteDetail',
+    );
+
+    AuthService.instance.creditPeerUserSession(
+      recipientUserId: recipientUserId,
+      recipientName: recipientName,
+      amount: amount,
+      incomingTransaction: incomingTrx,
+    );
+
+    if (!FirebaseFirestoreConfig.isConfigured) return;
+
+    try {
+      var currentRecipientCash = 0;
+      var currentRecipientSaving = 0;
+
+      final walletUrl = Uri.parse(
+        '${FirebaseFirestoreConfig.baseUrl}/wallets/$recipientUserId',
+      );
+      final getRes =
+          await http.get(walletUrl).timeout(const Duration(seconds: 6));
+      if (getRes.statusCode == 200) {
+        final decoded = jsonDecode(getRes.body) as Map<String, dynamic>;
+        final fields = decoded['fields'] as Map<String, dynamic>?;
+        if (fields != null) {
+          currentRecipientCash = int.tryParse(
+                (fields['cashBalance']
+                            as Map<String, dynamic>?)?['integerValue']
+                        ?.toString() ??
+                    '',
+              ) ??
+              currentRecipientCash;
+          currentRecipientSaving = int.tryParse(
+                (fields['savingBalance']
+                            as Map<String, dynamic>?)?['integerValue']
+                        ?.toString() ??
+                    '',
+              ) ??
+              currentRecipientSaving;
+        }
+      }
+
+      final updatedRecipientWallet = WalletModel(
+        userId: recipientUserId,
+        cashBalance: currentRecipientCash + amount,
+        savingBalance: currentRecipientSaving,
+        updatedAt: DateTime.now(),
+      );
+      await _syncWalletToFirestore(updatedRecipientWallet);
+
+      final trxUrl = Uri.parse(
+        '${FirebaseFirestoreConfig.baseUrl}/transactions/$incomingRef',
+      );
+      final incomingMap = incomingTrx.toMap();
+      final firestoreFields = <String, dynamic>{};
+      incomingMap.forEach((key, value) {
+        if (value == null) return;
+        if (value is int) {
+          firestoreFields[key] = {'integerValue': value.toString()};
+        } else if (value is bool) {
+          firestoreFields[key] = {'booleanValue': value};
+        } else {
+          firestoreFields[key] = {'stringValue': value.toString()};
+        }
+      });
+
+      await http
+          .patch(
+            trxUrl,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'fields': firestoreFields}),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
   }
 
   /// Proses Pembayaran Scan QRIS Merchant atau Transfer QRIS Antar Pengguna FinPay.

@@ -1,5 +1,6 @@
 import 'package:finpay/core/theme/app_theme.dart';
 import 'package:finpay/data/models/support_chat_model.dart';
+import 'package:finpay/data/services/auth_service.dart';
 import 'package:finpay/data/services/midtrans_service.dart';
 import 'package:finpay/data/services/support_chat_service.dart';
 import 'package:finpay/data/services/transaction_service.dart';
@@ -16,7 +17,7 @@ void main() {
   });
 
   tearDown(() {
-    FirebaseFirestoreConfig.projectId = 'finpay-app-4026a';
+    FirebaseFirestoreConfig.projectId = 'finpay-app-v2';
   });
 
   group('SupportMessageModel & SupportChatService Tests', () {
@@ -151,6 +152,24 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
 
+        try {
+          await AuthService.instance.register(
+            fullName: 'Budi KYC Test',
+            email: 'budi.kyc@test.id',
+            phoneNumber: '081277778888',
+            password: 'password123',
+            pin: '123456',
+          );
+        } catch (_) {}
+
+        final liveOrder = await MidtransService.instance.createSnapTransaction(
+          userId: 'finpay_user_kyc',
+          customerName: 'Budi KYC Test',
+          customerPhone: '081277778888',
+          amount: 500000,
+          paymentMethod: 'BCA Virtual Account',
+        );
+
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light,
@@ -160,14 +179,14 @@ void main() {
         await tester.pump();
 
         expect(find.text('FinPay Admin'), findsOneWidget);
-        expect(find.text('Sync Firestore'), findsOneWidget);
+        expect(find.text('Firebase Realtime'), findsOneWidget);
 
         // Buka Tab Midtrans Sandbox Gateway
         await tester.tap(find.text('Midtrans Sandbox Gateway'));
         await tester.pump();
 
         expect(find.text('Audit Transaksi Midtrans Sandbox'), findsOneWidget);
-        expect(find.text('FPX-90821231'), findsOneWidget);
+        expect(find.text(liveOrder.orderId), findsOneWidget);
 
         // Buka Tab Verifikasi KYC KTP
         await tester.tap(find.text('Verifikasi KYC KTP'));

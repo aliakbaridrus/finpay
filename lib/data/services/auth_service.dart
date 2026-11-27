@@ -54,38 +54,17 @@ class AuthService {
   /// Profil pengguna yang sedang aktif.
   final ValueNotifier<UserProfileModel> currentUserNotifier =
       ValueNotifier<UserProfileModel>(
-    UserProfileModel(
-      userId: FirebaseFirestoreConfig.defaultUserId,
-      fullName: DummyData.userName,
-      email: 'reza.pratama@email.com',
-      phoneNumber: DummyData.phoneNumber,
+    const UserProfileModel(
+      userId: '',
+      fullName: '',
+      email: '',
+      phoneNumber: '',
     ),
   );
 
-  // Database kredensial in-memory untuk fallback offline/sandbox
+  // Cache kredensial in-memory untuk sesi aktif (kosong di awal, murni dari Firebase).
   final Map<String, ({String password, UserProfileModel profile})> _localUsers =
-      {
-    'reza.pratama@email.com': (
-      password: 'password123',
-      profile: const UserProfileModel(
-        userId: 'finpay_user_01',
-        fullName: 'Reza Pratama',
-        email: 'reza.pratama@email.com',
-        phoneNumber: '0812-3456-7890',
-        pin: '123456',
-      ),
-    ),
-    'ali.akbar@email.com': (
-      password: 'password123',
-      profile: const UserProfileModel(
-        userId: 'finpay_user_ali',
-        fullName: 'Ali Akbar',
-        email: 'ali.akbar@email.com',
-        phoneNumber: '0813-8899-7766',
-        pin: '123456',
-      ),
-    ),
-  };
+      {};
 
   final Map<String, _UserSessionSnapshot> _userSnapshots = {};
   late final List<TransactionModel> _initialRezaTransactions =
@@ -99,6 +78,8 @@ class AuthService {
 
   UserProfileModel get currentUser => currentUserNotifier.value;
   bool get isLoggedIn => isLoggedInNotifier.value;
+  List<UserProfileModel> get localUsers =>
+      _localUsers.values.map((entry) => entry.profile).toList();
 
   /// Format tanggal hari ini dari waktu perangkat (contoh: "18 November 2026" atau "Nov 2026").
   static String formatDeviceDate(DateTime date, {bool shortMonthOnly = false}) {
@@ -216,7 +197,7 @@ class AuthService {
   Future<UserProfileModel> _restoreExistingUserSession(
     UserProfileModel baseProfile,
   ) async {
-    if (isLoggedIn && currentUser.userId != baseProfile.userId) {
+    if (currentUser.userId.isNotEmpty) {
       _saveCurrentSessionSnapshot();
     }
 
@@ -551,12 +532,11 @@ class AuthService {
     if (matchedProfile == null) return null;
 
     final cleanSecret = secret.trim();
-    final pinMatches = matchedProfile.pin == cleanSecret;
     final passwordMatches =
         (storedPassword != null && storedPassword == cleanSecret) ||
             matchedProfile.password == cleanSecret;
 
-    if (!pinMatches && !passwordMatches) {
+    if (!passwordMatches) {
       return null;
     }
 
@@ -604,6 +584,111 @@ class AuthService {
       _updateCurrentUserState(updated);
     }
     await AccountService.instance.syncUserProfileToFirestore(updated);
+  }
+
+  /// Mengecek apakah nomor HP sudah terdaftar (lokal maupun Firestore).
+  Future<bool> hasAccountWithPhone(String phone) async {
+    final normPhone = _normalizePhoneDigits(phone);
+    if (normPhone.isEmpty) return false;
+    for (final entry in _localUsers.values) {
+      if (_normalizePhoneDigits(entry.profile.phoneNumber) == normPhone) {
+        return true;
+      }
+    }
+    final remote =
+        await AccountService.instance.findUserByPhoneFromFirestore(normPhone);
+    return remote != null;
+  }
+
+  /// Sinkronisasi pemulihan Password (Lupa Password) ke profil `users` di Firestore.
+  Future<bool> resetPasswordByPhone({
+    required String phone,
+    required String newPassword,
+  }) async {
+    final normPhone = _normalizePhoneDigits(phone);
+    UserProfileModel? target;
+    for (final entry in _localUsers.values) {
+      if (_normalizePhoneDigits(entry.profile.phoneNumber) == normPhone) {
+        target = entry.profile;
+        break;
+      }
+    }
+    target ??=
+        await AccountService.instance.findUserByPhoneFromFirestore(normPhone);
+    if (target == null) return false;
+
+    final updated = target.copyWith(
+      password: newPassword,
+      updatedAt: DateTime.now(),
+    );
+    final emailKey = updated.email.toLowerCase();
+    _localUsers[emailKey] = (
+      password: newPassword,
+      profile: updated,
+    );
+    final snap = _userSnapshots[updated.userId];
+    if (snap != null) {
+      snap.profile = updated;
+    }
+    if (currentUser.userId == updated.userId) {
+      _updateCurrentUserState(updated);
+    }
+    await AccountService.instance.syncUserProfileToFirestore(updated);
+    return true;
+  }
+
+  /// Mengecek apakah NIK, Nomor HP, atau Email sudah dipakai oleh akun lain
+  /// (di cache lokal maupun di koleksi `users` Firebase Firestore).
+  Future<({bool nikUsed, bool phoneUsed, bool emailUsed})>
+      checkDuplicateRegistration({
+    required String nik,
+    required String phoneNumber,
+    required String email,
+  }) async {
+    final cleanNik = nik.replaceAll(RegExp(r'\D'), '');
+    final normPhone = _normalizePhoneDigits(phoneNumber);
+    final cleanEmail = email.trim().toLowerCase();
+
+    var nikUsed = false;
+    var phoneUsed = false;
+    var emailUsed = false;
+
+    void checkProfile(UserProfileModel profile) {
+      final profileNik = profile.nik.replaceAll(RegExp(r'\D'), '');
+      final profilePhone = _normalizePhoneDigits(profile.phoneNumber);
+      final profileEmail = profile.email.trim().toLowerCase();
+
+      if (cleanNik.isNotEmpty && profileNik == cleanNik) nikUsed = true;
+      if (normPhone.isNotEmpty && profilePhone == normPhone) phoneUsed = true;
+      if (cleanEmail.isNotEmpty && profileEmail == cleanEmail) emailUsed = true;
+    }
+
+    for (final entry in _localUsers.values) {
+      checkProfile(entry.profile);
+    }
+
+    final remoteUsers =
+        await AccountService.instance.fetchAllUsersFromFirestore();
+    for (final remote in remoteUsers) {
+      checkProfile(remote);
+    }
+
+    return (nikUsed: nikUsed, phoneUsed: phoneUsed, emailUsed: emailUsed);
+  }
+
+  /// Membentuk pesan error duplikasi pendaftaran (mis. "NIK/NO.HP/EMAIL sudah terpakai").
+  static String? formatDuplicateRegistrationError({
+    required bool nikUsed,
+    required bool phoneUsed,
+    required bool emailUsed,
+  }) {
+    final parts = <String>[
+      if (nikUsed) 'NIK',
+      if (phoneUsed) 'NO.HP',
+      if (emailUsed) 'EMAIL',
+    ];
+    if (parts.isEmpty) return null;
+    return '${parts.join('/')} sudah terpakai';
   }
 
   /// Registrasi pengguna baru:
@@ -655,6 +740,21 @@ class AuthService {
     }
     if (pin.trim().length != 6 || int.tryParse(pin.trim()) == null) {
       throw Exception('PIN keamanan harus terdiri dari 6 digit angka.');
+    }
+
+    // Validasi unik: 1 NIK, 1 No. HP, dan 1 Email = 1 User.
+    final duplicate = await checkDuplicateRegistration(
+      nik: cleanNik,
+      phoneNumber: cleanPhone,
+      email: cleanEmail,
+    );
+    final duplicateError = formatDuplicateRegistrationError(
+      nikUsed: duplicate.nikUsed,
+      phoneUsed: duplicate.phoneUsed,
+      emailUsed: duplicate.emailUsed,
+    );
+    if (duplicateError != null) {
+      throw Exception(duplicateError);
     }
 
     // Cek Kode Referral Teman (jika diisi saat mendaftar baru)
@@ -762,12 +862,18 @@ class AuthService {
           cleanBirthDate.isNotEmpty ? cleanBirthDate : '1 Januari 2000',
       address: cleanAddress.isNotEmpty ? cleanAddress : 'Indonesia',
       pin: pin.trim(),
+      kycStatus: 'Menunggu Verifikasi',
       finPoin: initialFinPoin,
       membership: UserProfileModel.resolveMembershipTier(initialFinPoin),
       referralCode: 'FINPAY-$codeName${now.year.toString().substring(2)}',
       memberSince: formattedMemberSince,
       updatedAt: now,
     );
+
+    // Simpan snapshot sesi pengguna sebelumnya (jika ada) sebelum berpindah ke akun baru
+    if (currentUser.userId.isNotEmpty) {
+      _saveCurrentSessionSnapshot();
+    }
 
     // Akun baru WAJIB mulai dari Saldo 0, riwayat kosong, target tabungan kosong, & pinjaman kosong
     DummyData.cashBalance = initialCash;
@@ -796,10 +902,11 @@ class AuthService {
     await WealthService.instance.seedInitialWealthDataToFirestore();
   }
 
-  /// Keluar dari sesi akun saat ini, menyimpan snapshot data terakhir user, & kembali ke SplashPage -> Login/Register.
+  /// Keluar dari sesi akun saat ini, menyimpan snapshot data terakhir user, & kembali ke LoginPage.
   Future<void> logout() async {
     _saveCurrentSessionSnapshot();
     authRepository.logout();
+    authRepository.forgetRememberedAccount();
     isLoggedInNotifier.value = false;
   }
 
@@ -848,6 +955,60 @@ class AuthService {
       updatedAt: DateTime.now(),
     );
     _updateCurrentUserState(updated);
+    await AccountService.instance.syncUserProfileToFirestore(updated);
+    return updated;
+  }
+
+  /// Memperbarui status verifikasi identitas KTP (KYC) untuk user tertentu (dipanggil dari Dashboard Admin)
+  /// dan menyinkronkannya langsung ke dokumen `users/{userId}` di Firebase Firestore.
+  Future<UserProfileModel?> updateKycStatusForUser({
+    required String userId,
+    required String status,
+    UserProfileModel? fallbackProfile,
+  }) async {
+    UserProfileModel? target;
+    if (currentUser.userId == userId) {
+      target = currentUser;
+    } else {
+      for (final entry in _localUsers.values) {
+        if (entry.profile.userId == userId) {
+          target = entry.profile;
+          break;
+        }
+      }
+      target ??= fallbackProfile;
+      if (target == null) {
+        final fetched = await AccountService.instance.fetchUserProfile(userId);
+        if (fetched.userId == userId && fetched.fullName.trim().isNotEmpty) {
+          target = fetched;
+        }
+      }
+    }
+    if (target == null) return null;
+
+    final updated = target.copyWith(
+      kycStatus: status,
+      membership:
+          status == 'Terverifikasi' ? 'FinPay Premier' : target.membership,
+      maxDailyLimit: status == 'Terverifikasi' ? 50000000 : target.maxDailyLimit,
+      updatedAt: DateTime.now(),
+    );
+
+    final emailKey = updated.email.trim().toLowerCase();
+    if (emailKey.isNotEmpty && _localUsers.containsKey(emailKey)) {
+      _localUsers[emailKey] = (
+        password: _localUsers[emailKey]!.password,
+        profile: updated,
+      );
+    }
+    final snap = _userSnapshots[updated.userId];
+    if (snap != null) {
+      snap.profile = updated;
+    }
+    if (currentUser.userId == updated.userId) {
+      _updateCurrentUserState(updated);
+    }
+
     await AccountService.instance.syncUserProfileToFirestore(updated);
     return updated;
   }

@@ -14,12 +14,38 @@ import 'package:google_fonts/google_fonts.dart';
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
-  setUp(() {
+  setUp(() async {
     FirebaseFirestoreConfig.projectId = '';
+    try {
+      await AuthService.instance.register(
+        fullName: 'Reza Pratama',
+        email: 'reza.pratama@email.com',
+        phoneNumber: '0812-3456-7890',
+        password: 'password123',
+        pin: '123456',
+        initialCash: 12350000,
+      );
+    } catch (_) {}
+    try {
+      await AuthService.instance.register(
+        fullName: 'Ali Akbar',
+        email: 'ali.akbar@email.com',
+        phoneNumber: '0813-8899-7766',
+        password: 'password123',
+        pin: '123456',
+      );
+    } catch (_) {}
+    await AuthService.instance.loginWithIdentifier(
+      identifier: 'reza.pratama@email.com',
+      secret: 'password123',
+    );
+    if (DummyData.cashBalance < 1000000) {
+      await WalletService.instance.updateBalance(cashDelta: 12350000);
+    }
   });
 
   tearDown(() {
-    FirebaseFirestoreConfig.projectId = 'finpay-app-4026a';
+    FirebaseFirestoreConfig.projectId = 'finpay-app-v2';
   });
   const merchant = QrisPayload(
     merchantName: 'Kopi Kenangan Sudirman',
@@ -185,7 +211,7 @@ void main() {
       'QRIS Ali Akbar dapat di-scan oleh Reza Pratama untuk transfer dan saldo Ali bertambah',
       () async {
         // 1. Ali Akbar login dan membuat QRIS miliknya (nominal Rp 75.000)
-        await AuthService.instance.login(
+        final aliUser = await AuthService.instance.login(
           email: 'ali.akbar@email.com',
           password: 'password123',
         );
@@ -194,7 +220,7 @@ void main() {
             .publishActiveUserQris(amount: 75000);
 
         expect(aliPublishedQris.userName, 'Ali Akbar');
-        expect(aliPublishedQris.userId, 'finpay_user_ali');
+        expect(aliPublishedQris.userId, aliUser.userId);
 
         // 2. Reza Pratama login lalu memindai (scan) kode QRIS milik Ali Akbar
         await AuthService.instance.login(
@@ -207,7 +233,7 @@ void main() {
             QrisService.instance.scan(aliPublishedQris.qrisString);
         expect(scannedPayload.merchantName, 'Ali Akbar');
         expect(scannedPayload.isFinPayUser, isTrue);
-        expect(scannedPayload.recipientUserId, 'finpay_user_ali');
+        expect(scannedPayload.recipientUserId, aliUser.userId);
         expect(scannedPayload.amount, 75000);
 
         // 3. Reza menyelesaikan pembayaran/transfer QRIS ke Ali
@@ -252,18 +278,17 @@ void main() {
         // Mulai dari sesi Reza Pratama
         await AuthService.instance.loginWithIdentifier(
           identifier: 'reza.pratama@email.com',
-          secret: '123456',
+          secret: 'password123',
         );
         expect(AccountService.instance.currentUser.fullName, 'Reza Pratama');
 
         // Login sebagai Ali Akbar menggunakan nomor HP 813-8899-7766
         final aliUser = await AuthService.instance.loginWithIdentifier(
           identifier: '81388997766',
-          secret: '123456',
+          secret: 'password123',
         );
         expect(aliUser, isNotNull);
-        expect(aliUser!.userId, 'finpay_user_ali');
-        expect(aliUser.fullName, 'Ali Akbar');
+        expect(aliUser!.fullName, 'Ali Akbar');
         expect(AccountService.instance.currentUser.fullName, 'Ali Akbar');
         expect(AuthService.instance.currentUser.fullName, 'Ali Akbar');
         expect(DummyData.userName, 'Ali Akbar');
@@ -271,7 +296,7 @@ void main() {
         // Kembalikan sesi ke Reza
         await AuthService.instance.loginWithIdentifier(
           identifier: 'reza.pratama@email.com',
-          secret: '123456',
+          secret: 'password123',
         );
       },
     );

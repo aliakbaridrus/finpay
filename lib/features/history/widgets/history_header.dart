@@ -31,17 +31,22 @@ class HistoryHeader extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Riwayat Transaksi', style: AppTextStyles.h1),
-                const SizedBox(height: AppSpacing.xxs),
-                Text(
-                  'Pantau semua aktivitas keuanganmu',
-                  style: AppTextStyles.caption,
-                ),
-              ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Riwayat Transaksi', style: AppTextStyles.h1),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    'Pantau semua aktivitas keuanganmu',
+                    style: AppTextStyles.caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(width: AppSpacing.sm),
             _EStatementButton(
               onTap: () {
                 Navigator.push(

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_dimens.dart';
 import '../../../core/theme/app_text_styles.dart';
+import '../../../data/services/auth_service.dart';
 import '../data/auth_flow_args.dart';
 import '../data/auth_repository.dart';
 import '../utils/auth_validators.dart';
@@ -37,17 +38,22 @@ class _RegisterPageState extends State<RegisterPage> {
   final TextEditingController _nik = TextEditingController();
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _email = TextEditingController();
+  final TextEditingController _password = TextEditingController();
+  final TextEditingController _confirmPassword = TextEditingController();
   final TextEditingController _address = TextEditingController();
   final TextEditingController _birth = TextEditingController();
   final TextEditingController _referral = TextEditingController();
 
   DateTime? _birthDate;
   bool _agree = false;
+  bool _checking = false;
 
   String? _nameError;
   String? _nikError;
   String? _phoneError;
   String? _emailError;
+  String? _passwordError;
+  String? _confirmPasswordError;
   String? _addressError;
   String? _birthError;
   String? _referralError;
@@ -58,6 +64,8 @@ class _RegisterPageState extends State<RegisterPage> {
     _nik.dispose();
     _phone.dispose();
     _email.dispose();
+    _password.dispose();
+    _confirmPassword.dispose();
     _address.dispose();
     _birth.dispose();
     _referral.dispose();
@@ -91,6 +99,11 @@ class _RegisterPageState extends State<RegisterPage> {
         cleanNik.length != 16 ? 'NIK KTP wajib diisi 16 digit angka.' : null;
     var phoneError = AuthValidators.phone(_phone.text);
     final emailError = AuthValidators.email(_email.text);
+    final passwordError = AuthValidators.password(_password.text);
+    final confirmPasswordError = AuthValidators.confirmPassword(
+      _password.text,
+      _confirmPassword.text,
+    );
     final addressError = _address.text.trim().isEmpty
         ? 'Alamat / lokasi tempat tinggal wajib diisi.'
         : null;
@@ -98,7 +111,7 @@ class _RegisterPageState extends State<RegisterPage> {
     final referralError = AuthValidators.referral(_referral.text);
 
     if (phoneError == null && authRepository.phoneExists(_phone.text)) {
-      phoneError = 'Nomor ini sudah terdaftar. Coba masuk.';
+      phoneError = 'NO.HP sudah terpakai';
     }
 
     setState(() {
@@ -106,6 +119,8 @@ class _RegisterPageState extends State<RegisterPage> {
       _nikError = nikError;
       _phoneError = phoneError;
       _emailError = emailError;
+      _passwordError = passwordError;
+      _confirmPasswordError = confirmPasswordError;
       _addressError = addressError;
       _birthError = birthError;
       _referralError = referralError;
@@ -115,24 +130,64 @@ class _RegisterPageState extends State<RegisterPage> {
         nikError == null &&
         phoneError == null &&
         emailError == null &&
+        passwordError == null &&
+        confirmPasswordError == null &&
         addressError == null &&
         birthError == null &&
         referralError == null;
   }
 
-  void _next() {
+  Future<void> _next() async {
+    if (_checking) return;
     if (!_validate()) return;
 
+    FocusScope.of(context).unfocus();
+    setState(() => _checking = true);
+
+    final cleanNik = _nik.text.replaceAll(RegExp(r'\D'), '');
+    final normPhone = AuthValidators.normalizePhone(_phone.text);
+    final cleanEmail = _email.text.trim();
+
+    final duplicate = await AuthService.instance.checkDuplicateRegistration(
+      nik: cleanNik,
+      phoneNumber: '0$normPhone',
+      email: cleanEmail,
+    );
+    if (!mounted) return;
+
+    final duplicateError = AuthService.formatDuplicateRegistrationError(
+      nikUsed: duplicate.nikUsed,
+      phoneUsed: duplicate.phoneUsed,
+      emailUsed: duplicate.emailUsed,
+    );
+    if (duplicateError != null) {
+      setState(() {
+        _checking = false;
+        if (duplicate.nikUsed) _nikError = 'NIK sudah terpakai';
+        if (duplicate.phoneUsed) _phoneError = 'NO.HP sudah terpakai';
+        if (duplicate.emailUsed) _emailError = 'EMAIL sudah terpakai';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(duplicateError),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _checking = false);
     final referral = _referral.text.trim();
     Navigator.of(context).push(
       authRoute<void>(
         OtpPage(
           args: AuthFlowArgs(
             purpose: AuthPurpose.register,
-            phone: AuthValidators.normalizePhone(_phone.text),
+            phone: normPhone,
             name: _name.text.trim(),
-            nik: _nik.text.replaceAll(RegExp(r'\D'), ''),
-            email: _email.text.trim(),
+            nik: cleanNik,
+            email: cleanEmail,
+            password: _password.text,
             address: _address.text.trim(),
             birthDate: _birthDate,
             referral: referral.isEmpty ? null : referral,
@@ -142,11 +197,22 @@ class _RegisterPageState extends State<RegisterPage> {
     );
   }
 
+  void _handleBack() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pushReplacement(
+        authRoute<void>(const LoginPage()),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AuthHeroScaffold(
       title: 'Buka rekening FinPay',
       subtitle: 'Isi data dirimu. Proses ini hanya butuh beberapa menit.',
+      onBack: _handleBack,
       bottom: Padding(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.page,
@@ -156,6 +222,7 @@ class _RegisterPageState extends State<RegisterPage> {
         ),
         child: AuthButton(
           label: 'Lanjut & Verifikasi OTP',
+          loading: _checking,
           onPressed: _agree ? _next : null,
         ),
       ),
@@ -164,6 +231,10 @@ class _RegisterPageState extends State<RegisterPage> {
           label: 'Nama Lengkap (sesuai KTP)',
           hint: 'Contoh: Reza Pratama',
           controller: _name,
+          keyboardType: TextInputType.name,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r"[a-zA-Z\s'.\-]")),
+          ],
           errorText: _nameError,
           textCapitalization: TextCapitalization.words,
           textInputAction: TextInputAction.next,
@@ -201,6 +272,26 @@ class _RegisterPageState extends State<RegisterPage> {
           keyboardType: TextInputType.emailAddress,
           errorText: _emailError,
           textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: AppSpacing.md),
+        AuthTextField(
+          label: 'Buat Password',
+          hint: 'Minimal 6 karakter',
+          controller: _password,
+          obscure: true,
+          errorText: _passwordError,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => setState(() => _passwordError = null),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        AuthTextField(
+          label: 'Konfirmasi Password',
+          hint: 'Ulangi password',
+          controller: _confirmPassword,
+          obscure: true,
+          errorText: _confirmPasswordError,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => setState(() => _confirmPasswordError = null),
         ),
         const SizedBox(height: AppSpacing.md),
         AuthTextField(

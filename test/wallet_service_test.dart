@@ -11,9 +11,29 @@ void main() {
   late int initialCash;
   late int initialSaving;
 
-  setUp(() {
+  setUp(() async {
     // Nonaktifkan panggilan jaringan Firestore saat unit test
     FirebaseFirestoreConfig.projectId = '';
+    if (!AuthService.instance.isLoggedIn) {
+      try {
+        await AuthService.instance.register(
+          fullName: 'Reza Pratama',
+          email: 'reza.pratama@email.com',
+          phoneNumber: '0812-3456-7890',
+          password: 'password123',
+          pin: '123456',
+          initialCash: 10000000,
+        );
+      } catch (_) {
+        await AuthService.instance.loginWithIdentifier(
+          identifier: 'reza.pratama@email.com',
+          secret: 'password123',
+        );
+      }
+    }
+    if (DummyData.cashBalance < 1000000) {
+      await WalletService.instance.updateBalance(cashDelta: 10000000);
+    }
     initialCash = DummyData.cashBalance;
     initialSaving = DummyData.savingBalance;
   });
@@ -22,7 +42,7 @@ void main() {
     DummyData.cashBalance = initialCash;
     DummyData.savingBalance = initialSaving;
     DummyData.totalBalance = initialCash + initialSaving;
-    FirebaseFirestoreConfig.projectId = 'finpay-app-4026a';
+    FirebaseFirestoreConfig.projectId = 'finpay-app-v2';
   });
 
   group('WalletService action sheets backend', () {
@@ -81,11 +101,25 @@ void main() {
     test(
       'transferMoney via Midtrans bridge mengkreditkan saldo & riwayat akun Ali tanpa saldo fiktif',
       () async {
+        // Pastikan akun Ali Akbar & Reza terdaftar di sesi offline test
+        try {
+          await AuthService.instance.register(
+            fullName: 'Ali Akbar',
+            email: 'ali.akbar@email.com',
+            phoneNumber: '0813-8899-7766',
+            password: '123456',
+            pin: '123456',
+          );
+        } catch (_) {}
+
         // Pastikan sesi awal sebagai Reza dengan saldo terkontrol
         await AuthService.instance.loginWithIdentifier(
           identifier: 'reza.pratama@email.com',
-          secret: '123456',
+          secret: 'password123',
         );
+        if (DummyData.cashBalance < 500000) {
+          await WalletService.instance.updateBalance(cashDelta: 1000000);
+        }
         final rezaStart = DummyData.cashBalance;
 
         final trx = await WalletService.instance.transferMoney(
@@ -115,12 +149,12 @@ void main() {
         );
         expect(aliIncoming, isNotEmpty);
         expect(aliIncoming.first.amount, 125000);
-        expect(aliIncoming.first.title, contains('Terima Transfer'));
+        expect(aliIncoming.first.title, contains('Transfer masuk'));
 
         // Kembalikan sesi ke Reza
         await AuthService.instance.loginWithIdentifier(
           identifier: 'reza.pratama@email.com',
-          secret: '123456',
+          secret: 'password123',
         );
       },
     );

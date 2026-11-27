@@ -21,58 +21,13 @@ class WealthService {
   WealthService._();
   static final WealthService instance = WealthService._();
 
-  /// Daftar target menabung yang reaktif.
+  /// Daftar target menabung yang reaktif (mulai kosong, diisi dari Firebase/user).
   final ValueNotifier<List<SavingGoalModel>> savingGoalsNotifier =
-      ValueNotifier<List<SavingGoalModel>>([
-    const SavingGoalModel(
-      id: 'goal_japan_01',
-      userId: 'finpay_user_01',
-      title: 'Liburan ke Jepang ✈️',
-      category: 'Impian',
-      currentAmount: 7500000,
-      targetAmount: 15000000,
-      monthlyDebit: 500000,
-      eta: 'Mei 2025',
-      colorHex: 0xFF2563EB,
-    ),
-    const SavingGoalModel(
-      id: 'goal_emergency_02',
-      userId: 'finpay_user_01',
-      title: 'Dana Darurat 6 Bulan 🛡️',
-      category: 'Keamanan',
-      currentAmount: 8000000,
-      targetAmount: 10000000,
-      monthlyDebit: 1000000,
-      eta: 'Desember 2024',
-      colorHex: 0xFF5EEAD4,
-    ),
-    const SavingGoalModel(
-      id: 'goal_laptop_03',
-      userId: 'finpay_user_01',
-      title: 'Beli Laptop Workstation 💻',
-      category: 'Impian',
-      currentAmount: 3000000,
-      targetAmount: 12000000,
-      monthlyDebit: 750000,
-      eta: 'Agustus 2025',
-      colorHex: 0xFFFACC15,
-    ),
-  ]);
+      ValueNotifier<List<SavingGoalModel>>([]);
 
   /// Daftar pinjaman aktif pengguna.
   final ValueNotifier<List<LoanModel>> activeLoansNotifier =
-      ValueNotifier<List<LoanModel>>([
-    const LoanModel(
-      id: 'loan_initial_01',
-      userId: 'finpay_user_01',
-      principalAmount: 5000000,
-      tenorMonths: 6,
-      monthlyInstallment: 878333,
-      paidMonths: 1,
-      referenceNumber: 'FPX-90123849',
-      status: 'Aktif',
-    ),
-  ]);
+      ValueNotifier<List<LoanModel>>([]);
 
   /// Pos Anggaran Bulanan (Smart Budgeting - Murni Lokal In-Memory State).
   final ValueNotifier<List<BudgetCategoryModel>> budgetsNotifier =
@@ -328,13 +283,46 @@ class WealthService {
 
   // ==================== 1. TABUNGAN IMPIAN (`saving_goals`) ====================
 
+  /// Menghitung estimasi bulan & tahun tercapainya target menabung secara akurat
+  /// berdasarkan sisa dana yang dibutuhkan dibagi setoran rutin per bulan.
+  static String calculateSavingGoalEta({
+    required int currentAmount,
+    required int targetAmount,
+    required int monthlyDebit,
+    DateTime? now,
+  }) {
+    if (targetAmount <= 0 || currentAmount >= targetAmount) {
+      return 'Tercapai!';
+    }
+    final remaining = targetAmount - currentAmount;
+    final monthly = monthlyDebit > 0 ? monthlyDebit : 100000;
+    final monthsNeeded = (remaining / monthly).ceil();
+    final base = now ?? DateTime.now();
+    final targetDate = DateTime(base.year, base.month + monthsNeeded, 1);
+    const months = [
+      'Januari',
+      'Februari',
+      'Maret',
+      'April',
+      'Mei',
+      'Juni',
+      'Juli',
+      'Agustus',
+      'September',
+      'Oktober',
+      'November',
+      'Desember',
+    ];
+    return '${months[targetDate.month - 1]} ${targetDate.year}';
+  }
+
   /// Membuat target menabung baru dan menyimpannya ke koleksi `saving_goals` di Firestore.
   Future<SavingGoalModel> createSavingGoal({
     required String title,
     required int targetAmount,
     int? monthlyDebit,
     String category = 'Impian',
-    String eta = 'Desember 2025',
+    String? eta,
   }) async {
     final cleanTitle = title.trim();
     if (cleanTitle.isEmpty) {
@@ -345,6 +333,12 @@ class WealthService {
     }
 
     final suggestedMonthly = monthlyDebit ?? (targetAmount / 12).round();
+    final resolvedEta = eta ??
+        calculateSavingGoalEta(
+          currentAmount: 0,
+          targetAmount: targetAmount,
+          monthlyDebit: suggestedMonthly,
+        );
     final newGoal = SavingGoalModel(
       id: 'goal_${DateTime.now().millisecondsSinceEpoch}',
       userId: FirebaseFirestoreConfig.defaultUserId,
@@ -353,7 +347,7 @@ class WealthService {
       currentAmount: 0,
       targetAmount: targetAmount,
       monthlyDebit: suggestedMonthly,
-      eta: eta,
+      eta: resolvedEta,
       colorHex: 0xFF2563EB,
       createdAt: DateTime.now(),
     );
@@ -382,8 +376,14 @@ class WealthService {
       timeFormatted: timeFormatted,
     );
 
+    final newCurrent = goal.currentAmount + amount;
     final updatedGoal = goal.copyWith(
-      currentAmount: goal.currentAmount + amount,
+      currentAmount: newCurrent,
+      eta: calculateSavingGoalEta(
+        currentAmount: newCurrent,
+        targetAmount: goal.targetAmount,
+        monthlyDebit: goal.monthlyDebit,
+      ),
     );
     final updatedList = List<SavingGoalModel>.from(savingGoals);
     updatedList[index] = updatedGoal;
@@ -420,8 +420,14 @@ class WealthService {
       savingDelta: -amount,
     );
 
+    final newCurrent = goal.currentAmount - amount;
     final updatedGoal = goal.copyWith(
-      currentAmount: goal.currentAmount - amount,
+      currentAmount: newCurrent,
+      eta: calculateSavingGoalEta(
+        currentAmount: newCurrent,
+        targetAmount: goal.targetAmount,
+        monthlyDebit: goal.monthlyDebit,
+      ),
     );
     final updatedList = List<SavingGoalModel>.from(savingGoals);
     updatedList[index] = updatedGoal;
@@ -564,7 +570,6 @@ class WealthService {
       'Mingguan (7 Hari Terakhir)',
       'Bulanan (Bulan Ini)',
       'Tahunan (Tahun ${now.year})',
-      'Tahunan (Tahun 2024)',
     ];
   }
 
@@ -575,16 +580,6 @@ class WealthService {
   ) {
     final p = period.toLowerCase();
     if (p.isEmpty || p.contains('semua') || p.contains('tahunan')) {
-      if (p.contains('2024')) {
-        return source
-            .where(
-              (t) =>
-                  t.dateGroup.contains('2024') ||
-                  t.dateGroup.toLowerCase().contains('hari ini') ||
-                  t.dateGroup.toLowerCase().contains('kemarin'),
-            )
-            .toList();
-      }
       return source;
     }
     if (p.contains('harian') || p.contains('hari ini')) {

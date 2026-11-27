@@ -2,14 +2,64 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:finpay/data/models/transaction_model.dart';
 import 'package:finpay/data/services/auth_service.dart';
+import 'package:finpay/data/services/transaction_service.dart';
+import 'package:finpay/data/services/wallet_service.dart';
 import 'package:finpay/main.dart';
 
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
-  setUp(() {
+  setUp(() async {
+    FirebaseFirestoreConfig.projectId = '';
+    try {
+      await AuthService.instance.register(
+        fullName: 'Reza Pratama',
+        email: 'reza.pratama@email.com',
+        phoneNumber: '0812-3456-7890',
+        password: 'password123',
+        pin: '123456',
+        initialCash: 12350000,
+      );
+      await WalletService.instance.updateBalance(savingDelta: 2500000);
+      await TransactionService.instance.addTransaction(
+        const TransactionModel(
+          title: 'Top Up QRIS Admin',
+          dateTime: 'Hari Ini, 09:00',
+          channel: 'QRIS',
+          amount: 500000,
+          icon: Icons.add_circle_outline_rounded,
+          type: TransactionType.income,
+          referenceNumber: 'FPX-WGT-001',
+          category: 'Isi Saldo',
+          dateGroup: 'Hari Ini',
+        ),
+      );
+      await TransactionService.instance.addTransaction(
+        const TransactionModel(
+          title: 'Transfer ke Budi Santoso',
+          dateTime: 'Hari Ini, 10:00',
+          channel: 'Antar FinPay',
+          amount: -150000,
+          icon: Icons.person_outline_rounded,
+          type: TransactionType.expense,
+          referenceNumber: 'FPX-WGT-002',
+          category: 'Transfer',
+          dateGroup: 'Hari Ini',
+        ),
+      );
+    } catch (_) {
+      await AuthService.instance.login(
+        email: 'reza.pratama@email.com',
+        password: 'password123',
+      );
+    }
     AuthService.instance.isLoggedInNotifier.value = true;
+  });
+
+  tearDown(() {
+    FirebaseFirestoreConfig.projectId = 'finpay-app-v2';
   });
 
   testWidgets(
@@ -25,24 +75,27 @@ void main() {
 
     // Tunggu transisi otomatis SplashPage (1800ms) menuju OnboardingPage
     await tester.pump(const Duration(seconds: 2));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('Saya sudah punya akun'), findsOneWidget);
     await tester.tap(find.text('Saya sudah punya akun'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.text('Selamat datang kembali'), findsOneWidget);
 
     // Pindah ke tab Email lalu login sebagai Reza Pratama
     await tester.tap(find.text('Email'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     final textFields = find.byType(TextField);
     await tester.enterText(textFields.at(0), 'reza.pratama@email.com');
-    await tester.enterText(textFields.at(1), '123456');
+    await tester.enterText(textFields.at(1), 'password123');
     await tester.ensureVisible(find.text('Masuk'));
     await tester.tap(find.text('Masuk'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
 
     expect(find.textContaining('Halo, Reza Pratama'), findsOneWidget);
   });

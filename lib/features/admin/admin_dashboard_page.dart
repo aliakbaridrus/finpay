@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/currency_formatter.dart';
-import '../../data/dummy/dummy_data.dart';
 import '../../data/models/support_chat_model.dart';
 import '../../data/models/transaction_model.dart';
 import '../../data/models/user_profile_model.dart';
@@ -40,102 +41,154 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   String _trxFilter = 'Semua';
   String _selectedUserChatId = 'finpay_user_01';
   bool _isSyncingFirestore = false;
+  List<UserProfileModel> _firestoreUsers = const [];
+  final Map<String, bool> _blockedOverrides = <String, bool>{};
+  final Map<String, String> _kycOverrides = <String, String>{};
+  Timer? _liveSyncTimer;
 
   @override
   void initState() {
     super.initState();
     _pullFirestoreDataSilently();
-  }
-
-  Future<void> _pullFirestoreDataSilently() async {
-    await Future.wait<void>([
-      TransactionService.instance.fetchTransactionsFromFirebase(),
-      MidtransService.instance.fetchOrdersFromFirebase(),
-      SupportChatService.instance.fetchMessagesFromFirebase(),
-    ]);
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _syncAllFromFirestore() async {
-    if (_isSyncingFirestore) return;
-    setState(() => _isSyncingFirestore = true);
-    await _pullFirestoreDataSilently();
-    if (!mounted) return;
-    setState(() => _isSyncingFirestore = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Data Transaksi, Order Midtrans, & Live CS berhasil disinkronkan dari Firestore.',
-        ),
-        duration: Duration(seconds: 2),
-      ),
+    // Hemat kuota Spark Plan: polling hanya berjalan setiap 25 detik dan
+    // khusus untuk tab Live CS saat sedang dibuka.
+    _liveSyncTimer = Timer.periodic(
+      const Duration(seconds: 25),
+      (_) {
+        if (_selectedTabIndex == 3) {
+          _pullSingleCollectionForTab(3);
+        }
+      },
     );
   }
 
-  // Dummy list user untuk manajemen pengguna admin
-  final List<Map<String, dynamic>> _userList = [
-    {
-      'id': 'finpay_user_01',
-      'name': DummyData.userName,
-      'email': 'reza.pratama@email.com',
-      'phone': DummyData.phoneNumber,
-      'nik': '3174123456780001',
-      'tier': DummyData.membership,
-      'kycStatus': 'Terverifikasi',
-      'isBlocked': false,
-    },
-    {
-      'id': 'finpay_user_02',
-      'name': 'Budi Santoso',
-      'email': 'budi.santoso@email.com',
-      'phone': '0812-9988-7766',
-      'nik': '3171029102910002',
-      'tier': 'FinPay Reguler',
-      'kycStatus': 'Menunggu Review',
-      'isBlocked': false,
-    },
-    {
-      'id': 'finpay_user_03',
-      'name': 'Siska Pertiwi',
-      'email': 'siska.pertiwi@email.com',
-      'phone': '0813-1122-3344',
-      'nik': '3173098811220003',
-      'tier': 'FinPay Premier',
-      'kycStatus': 'Terverifikasi',
-      'isBlocked': false,
-    },
-    {
-      'id': 'finpay_user_04',
-      'name': 'Eko Kurniawan',
-      'email': 'eko.kurniawan@email.com',
-      'phone': '0857-4455-6677',
-      'nik': '3275012233440004',
-      'tier': 'FinPay Reguler',
-      'kycStatus': 'Belum Upload',
-      'isBlocked': false,
-    },
-  ];
+  void _selectTab(int index) {
+    if (_selectedTabIndex == index) return;
+    setState(() => _selectedTabIndex = index);
+    _pullSingleCollectionForTab(index);
+  }
 
-  /// Menggabungkan direktori pengguna admin dengan akun pengguna yang sedang login aktif di aplikasi.
-  List<Map<String, dynamic>> get _mergedUserList {
-    final active = AccountService.instance.currentUser;
-    final idx = _userList.indexWhere((u) => u['id'] == active.userId);
-    final activeEntry = <String, dynamic>{
-      'id': active.userId,
-      'name': active.fullName,
-      'email': active.email,
-      'phone': active.phoneNumber,
-      'nik': active.nik,
-      'tier': active.membership,
-      'kycStatus': active.kycStatus,
-      'isBlocked': idx >= 0 ? (_userList[idx]['isBlocked'] ?? false) : false,
-    };
-    if (idx >= 0) {
-      _userList[idx] = activeEntry;
-    } else if (active.userId.trim().isNotEmpty) {
-      _userList.insert(0, activeEntry);
+  Future<void> _pullSingleCollectionForTab(int tabIndex) async {
+    if (_isSyncingFirestore) return;
+    _isSyncingFirestore = true;
+    try {
+      switch (tabIndex) {
+        case 1:
+          await TransactionService.instance.fetchTransactionsFromFirebase();
+        case 2:
+        case 5:
+          final fetchedUsers =
+              await AccountService.instance.fetchAllUsersFromFirestore();
+          if (fetchedUsers.isNotEmpty) {
+            _firestoreUsers = fetchedUsers;
+            _kycOverrides.clear();
+          }
+        case 3:
+          await SupportChatService.instance.fetchMessagesFromFirebase();
+        case 4:
+          await MidtransService.instance.fetchOrdersFromFirebase();
+        default:
+          break;
+      }
+      if (mounted) setState(() {});
+    } finally {
+      _isSyncingFirestore = false;
     }
-    return _userList;
+  }
+
+  Future<void> _pullFirestoreDataSilently() async {
+    if (_isSyncingFirestore) return;
+    _isSyncingFirestore = true;
+    try {
+      final results = await Future.wait<dynamic>([
+        AccountService.instance.fetchAllUsersFromFirestore(),
+        TransactionService.instance.fetchTransactionsFromFirebase(),
+        MidtransService.instance.fetchOrdersFromFirebase(),
+        SupportChatService.instance.fetchMessagesFromFirebase(),
+      ]);
+      final fetchedUsers = results[0] as List<UserProfileModel>;
+      if (fetchedUsers.isNotEmpty) {
+        _firestoreUsers = fetchedUsers;
+      }
+      if (mounted) setState(() {});
+    } finally {
+      _isSyncingFirestore = false;
+    }
+  }
+
+  // Daftar user lokal kosong (seluruh data ditarik langsung dari Firebase Firestore).
+  final List<Map<String, dynamic>> _userList = [];
+
+  /// Menggabungkan seluruh pengguna dari Firebase Firestore (`users`), akun aktif,
+  /// serta pengguna yang pernah mengirim pesan CS (`support_chats`).
+  List<Map<String, dynamic>> get _mergedUserList {
+    final byId = <String, Map<String, dynamic>>{};
+
+    // 1. Jika Firebase belum terhubung/kosong, pakai daftar bawaan sebagai fallback.
+    if (_firestoreUsers.isEmpty) {
+      for (final u in _userList) {
+        final id = u['id'] as String;
+        byId[id] = Map<String, dynamic>.from(u);
+      }
+    } else {
+      for (final u in _firestoreUsers) {
+        byId[u.userId] = <String, dynamic>{
+          'id': u.userId,
+          'name': u.fullName,
+          'email': u.email,
+          'phone': u.phoneNumber,
+          'nik': u.nik,
+          'tier': u.membership,
+          'kycStatus': _kycOverrides[u.userId] ?? u.kycStatus,
+          'isBlocked': _blockedOverrides[u.userId] ?? false,
+        };
+      }
+    }
+
+    // 2. Pastikan user yang sedang aktif di sesi lokal juga ikut tampil.
+    final active = AccountService.instance.currentUser;
+    if (active.userId.trim().isNotEmpty) {
+      byId[active.userId] = <String, dynamic>{
+        'id': active.userId,
+        'name': active.fullName,
+        'email': active.email,
+        'phone': active.phoneNumber,
+        'nik': active.nik,
+        'tier': active.membership,
+        'kycStatus': _kycOverrides[active.userId] ?? active.kycStatus,
+        'isBlocked': _blockedOverrides[active.userId] ?? false,
+      };
+    }
+
+    // 3. Pastikan setiap pengirim pesan CS dari Firestore selalu muncul di Inbox Admin.
+    for (final msg in SupportChatService.instance.messagesNotifier.value) {
+      if (msg.userId.trim().isEmpty) continue;
+      byId.putIfAbsent(
+        msg.userId,
+        () => <String, dynamic>{
+          'id': msg.userId,
+          'name': msg.isFromAdmin ? 'Pengguna (${msg.userId})' : msg.userName,
+          'email': '-',
+          'phone': '-',
+          'nik': '-',
+          'tier': 'FinPay Reguler',
+          'kycStatus': _kycOverrides[msg.userId] ?? 'Menunggu Review',
+          'isBlocked': _blockedOverrides[msg.userId] ?? false,
+        },
+      );
+    }
+
+    // Terapkan override lokal (jika admin baru saja klik Blokir / ACC KYC)
+    for (final entry in byId.entries) {
+      if (_blockedOverrides.containsKey(entry.key)) {
+        entry.value['isBlocked'] = _blockedOverrides[entry.key];
+      }
+      if (_kycOverrides.containsKey(entry.key)) {
+        entry.value['kycStatus'] = _kycOverrides[entry.key];
+      }
+    }
+
+    return byId.values.toList();
   }
 
   int get _pendingKycCount => _mergedUserList
@@ -144,6 +197,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
   @override
   void dispose() {
+    _liveSyncTimer?.cancel();
     _adminReplyController.dispose();
     _searchTrxController.dispose();
     super.dispose();
@@ -153,13 +207,15 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     final text = _adminReplyController.text.trim();
     if (text.isEmpty) return;
 
-    final targetUser = _userList.firstWhere(
+    final users = _mergedUserList;
+    if (users.isEmpty) return;
+    final targetUser = users.firstWhere(
       (u) => u['id'] == _selectedUserChatId,
-      orElse: () => _userList.first,
+      orElse: () => users.first,
     );
 
     SupportChatService.instance.sendMessage(
-      userId: _selectedUserChatId,
+      userId: targetUser['id'] as String,
       userName: targetUser['name'] as String,
       text: text,
       isFromAdmin: true,
@@ -279,20 +335,20 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           icon: Icons.dashboard_rounded,
                           label: 'Ringkasan & Metrik',
                           isSelected: _selectedTabIndex == 0,
-                          onTap: () => setState(() => _selectedTabIndex = 0),
+                          onTap: () => _selectTab(0),
                         ),
                         _SidebarItem(
                           icon: Icons.receipt_long_rounded,
                           label: 'Monitoring Transaksi',
                           isSelected: _selectedTabIndex == 1,
-                          onTap: () => setState(() => _selectedTabIndex = 1),
+                          onTap: () => _selectTab(1),
                         ),
                         _SidebarItem(
                           icon: Icons.people_alt_rounded,
                           label: 'Manajemen Pengguna',
                           isSelected: _selectedTabIndex == 2,
                           badge: '${users.length}',
-                          onTap: () => setState(() => _selectedTabIndex = 2),
+                          onTap: () => _selectTab(2),
                         ),
                         _SidebarItem(
                           icon: Icons.support_agent_rounded,
@@ -300,14 +356,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           isSelected: _selectedTabIndex == 3,
                           badge: 'Online',
                           badgeColor: AppColors.success,
-                          onTap: () => setState(() => _selectedTabIndex = 3),
+                          onTap: () => _selectTab(3),
                         ),
                         _SidebarItem(
                           icon: Icons.account_balance_rounded,
                           label: 'Midtrans Sandbox Gateway',
                           isSelected: _selectedTabIndex == 4,
                           badge: '${orders.length}',
-                          onTap: () => setState(() => _selectedTabIndex = 4),
+                          onTap: () => _selectTab(4),
                         ),
                         _SidebarItem(
                           icon: Icons.verified_user_rounded,
@@ -317,7 +373,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           badgeColor: pendingKyc > 0
                               ? AppColors.gold
                               : AppColors.success,
-                          onTap: () => setState(() => _selectedTabIndex = 5),
+                          onTap: () => _selectTab(5),
                         ),
                       ],
                     );
@@ -412,7 +468,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  'Terhubung langsung ke database Firebase Firestore: finpay-app-4026a',
+                  'Terhubung langsung ke database Firebase Firestore: ${FirebaseFirestoreConfig.projectId}',
                   style: AppTextStyles.caption.copyWith(
                     color: AppColors.textSecondary,
                   ),
@@ -424,30 +480,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           const SizedBox(width: 12),
           Row(
             children: [
-              OutlinedButton.icon(
-                onPressed: _isSyncingFirestore ? null : _syncAllFromFirestore,
-                icon: Icon(
-                  Icons.sync_rounded,
-                  size: 16,
-                  color: _isSyncingFirestore
-                      ? AppColors.textTertiary
-                      : AppColors.primary,
-                ),
-                label: Text(
-                  _isSyncingFirestore ? 'Menyinkronkan...' : 'Sync Firestore',
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  side: const BorderSide(color: AppColors.border),
-                  shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              // Status Firebase Online Badge
+              // Status Firebase Realtime Badge
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
@@ -467,7 +500,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'Firebase Online',
+                      'Firebase Realtime',
                       style: AppTextStyles.labelSmall.copyWith(
                         color: AppColors.success,
                         fontWeight: FontWeight.bold,
@@ -662,7 +695,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                       controller: _searchTrxController,
                       decoration: InputDecoration(
                         hintText:
-                            'Cari Referensi (FPX-...), judul, atau kanal...',
+                            'Cari Ref (FPX-...), judul, nama user, email, no. HP, atau NIK...',
                         prefixIcon: const Icon(Icons.search_rounded),
                         filled: true,
                         fillColor: const Color(0xFFF8FAFC),
@@ -688,9 +721,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                       'Terima QRIS',
                       'Isi Saldo',
                       'Transfer',
+                      'Transfer Masuk',
                       'Pembayaran Merchant',
                       'Tarik Tunai',
-                      'Pinjaman',
                       'Tabungan',
                     ]
                         .map((e) => DropdownMenuItem(value: e, child: Text(e)))
@@ -733,6 +766,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     String? searchQuery,
   }) {
     var list = sourceList ?? TransactionService.instance.transactionsNotifier.value;
+    final usersById = <String, Map<String, dynamic>>{
+      for (final u in _mergedUserList) (u['id'] as String): u,
+    };
 
     if (filterCategory != null && filterCategory.isNotEmpty) {
       final fc = filterCategory.toLowerCase();
@@ -746,12 +782,23 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     }
 
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
-      final q = searchQuery.toLowerCase();
-      list = list.where((t) =>
-        t.referenceNumber.toLowerCase().contains(q) ||
-        t.title.toLowerCase().contains(q) ||
-        t.channel.toLowerCase().contains(q)
-      ).toList();
+      final q = searchQuery.trim().toLowerCase();
+      list = list.where((t) {
+        final u = usersById[t.userId];
+        final uName = (u?['name']?.toString() ?? '').toLowerCase();
+        final uEmail = (u?['email']?.toString() ?? '').toLowerCase();
+        final uPhone = (u?['phone']?.toString() ?? '').toLowerCase();
+        final uNik = (u?['nik']?.toString() ?? '').toLowerCase();
+        return t.referenceNumber.toLowerCase().contains(q) ||
+            t.title.toLowerCase().contains(q) ||
+            t.channel.toLowerCase().contains(q) ||
+            t.category.toLowerCase().contains(q) ||
+            t.userId.toLowerCase().contains(q) ||
+            uName.contains(q) ||
+            uEmail.contains(q) ||
+            uPhone.contains(q) ||
+            uNik.contains(q);
+      }).toList();
     }
 
     if (limit != null && list.length > limit) {
@@ -761,11 +808,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     return Table(
       columnWidths: const {
         0: FlexColumnWidth(2.0),
-        1: FlexColumnWidth(1.6),
-        2: FlexColumnWidth(1.5),
-        3: FlexColumnWidth(1.8),
-        4: FlexColumnWidth(1.2),
-        5: FlexColumnWidth(1.2),
+        1: FlexColumnWidth(2.0),
+        2: FlexColumnWidth(1.4),
+        3: FlexColumnWidth(1.3),
+        4: FlexColumnWidth(1.5),
+        5: FlexColumnWidth(1.1),
+        6: FlexColumnWidth(1.1),
       },
       border: TableBorder(
         horizontalInside: BorderSide(color: Colors.grey.shade200, width: 1),
@@ -776,6 +824,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           decoration: BoxDecoration(color: Colors.grey.shade50),
           children: [
             _tableHeader('Judul & No. Referensi'),
+            _tableHeader('Pengguna (User)'),
             _tableHeader('Waktu Transaksi'),
             _tableHeader('Kanal / Metode'),
             _tableHeader('Nominal'),
@@ -793,9 +842,65 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(trx.title, style: AppTextStyles.body.copyWith(fontWeight: FontWeight.w700)),
-                    Text(trx.referenceNumber, style: AppTextStyles.caption.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
+                    Text(
+                      trx.title,
+                      style: AppTextStyles.body.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      trx.referenceNumber,
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+                child: Builder(
+                  builder: (_) {
+                    final u = usersById[trx.userId];
+                    final name = (u?['name']?.toString() ?? '').trim();
+                    final phone = (u?['phone']?.toString() ?? '').trim();
+                    final email = (u?['email']?.toString() ?? '').trim();
+                    final nik = (u?['nik']?.toString() ?? '').trim();
+                    final contactLine = [
+                      if (phone.isNotEmpty && phone != '-') phone,
+                      if (email.isNotEmpty && email != '-') email,
+                    ].join(' • ');
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name.isNotEmpty ? name : trx.userId,
+                          style: AppTextStyles.bodySmall.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (contactLine.isNotEmpty)
+                          Text(
+                            contactLine,
+                            style: AppTextStyles.caption,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        if (nik.isNotEmpty && nik != '-')
+                          Text(
+                            'NIK: $nik',
+                            style: AppTextStyles.caption.copyWith(
+                              color: AppColors.textTertiary,
+                              fontSize: 11,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
               Padding(
@@ -1032,9 +1137,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                                         ? 'Buka Blokir'
                                         : 'Bekukan Akun',
                                     onPressed: () {
+                                      final uid = user['id'] as String;
+                                      final nextBlocked =
+                                          !(user['isBlocked'] == true);
                                       setState(() {
-                                        user['isBlocked'] =
-                                            !(user['isBlocked'] as bool);
+                                        _blockedOverrides[uid] = nextBlocked;
                                       });
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
@@ -1097,7 +1204,22 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 child: ValueListenableBuilder<List<SupportMessageModel>>(
                   valueListenable: SupportChatService.instance.messagesNotifier,
                   builder: (context, _, __) {
-                    final users = _mergedUserList;
+                    final users = List<Map<String, dynamic>>.from(_mergedUserList);
+                    // Urutkan inbox agar user dengan pesan terbaru / belum dibaca tampil di atas.
+                    users.sort((a, b) {
+                      final msgsA = SupportChatService.instance
+                          .getMessagesForUser(a['id'] as String);
+                      final msgsB = SupportChatService.instance
+                          .getMessagesForUser(b['id'] as String);
+                      final timeA = msgsA.isNotEmpty
+                          ? msgsA.last.timestamp
+                          : DateTime.fromMillisecondsSinceEpoch(0);
+                      final timeB = msgsB.isNotEmpty
+                          ? msgsB.last.timestamp
+                          : DateTime.fromMillisecondsSinceEpoch(0);
+                      return timeB.compareTo(timeA);
+                    });
+
                     return ListView.builder(
                       itemCount: users.length,
                       itemBuilder: (context, index) {
@@ -1106,6 +1228,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                         final isSelected = uid == _selectedUserChatId;
                         final unread = SupportChatService.instance
                             .unreadCountForUser(uid, forAdmin: true);
+                        final userMsgs = SupportChatService.instance
+                            .getMessagesForUser(uid);
+                        final lastPreview = userMsgs.isNotEmpty
+                            ? userMsgs.last.text
+                            : (u['phone'] as String);
 
                         return ListTile(
                           selected: isSelected,
@@ -1129,10 +1256,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           title: Text(
                             u['name'] as String,
                             style: AppTextStyles.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            u['phone'] as String,
+                            lastPreview,
                             style: AppTextStyles.caption,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                           trailing: unread > 0
                               ? Container(
@@ -1185,13 +1316,23 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               valueListenable: SupportChatService.instance.messagesNotifier,
               builder: (context, allMessages, _) {
                 final users = _mergedUserList;
+                if (users.isEmpty) {
+                  return Center(
+                    child: Text(
+                      'Belum ada percakapan CS masuk dari pengguna.',
+                      style: AppTextStyles.bodySmall
+                          .copyWith(color: AppColors.textSecondary),
+                    ),
+                  );
+                }
                 final activeChatUser = users.firstWhere(
                   (u) => u['id'] == _selectedUserChatId,
                   orElse: () => users.first,
                 );
+                final activeChatUid = activeChatUser['id'] as String;
 
                 final messages = SupportChatService.instance
-                    .getMessagesForUser(_selectedUserChatId);
+                    .getMessagesForUser(activeChatUid);
 
                 return Column(
                   children: [
@@ -1469,30 +1610,43 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     required String userId,
     required bool approve,
   }) async {
-    final newStatus = approve ? 'Terverifikasi' : 'Perlu Upload Ulang';
-    final idx = _userList.indexWhere((u) => u['id'] == userId);
-    String userName = 'Pengguna';
-    if (idx >= 0) {
-      userName = _userList[idx]['name'] as String;
-      _userList[idx]['kycStatus'] = newStatus;
-      if (approve) {
-        _userList[idx]['tier'] = 'FinPay Premier';
-      }
-    }
+    final newStatus = approve ? 'Terverifikasi' : 'Ditolak (Isi Ulang NIK)';
+    final matchedProfile = _firestoreUsers
+        .where((u) => u.userId == userId)
+        .firstOrNull;
+    final matchedEntry = _mergedUserList
+        .where((u) => u['id'] == userId)
+        .firstOrNull;
+    final userName = matchedProfile?.fullName ??
+        (matchedEntry?['name']?.toString() ?? 'Pengguna');
 
-    if (AccountService.instance.currentUser.userId == userId) {
-      userName = AccountService.instance.currentUser.fullName;
-      await AuthService.instance.updateKycStatus(status: newStatus);
+    setState(() {
+      _kycOverrides[userId] = newStatus;
+    });
+
+    final updated = await AuthService.instance.updateKycStatusForUser(
+      userId: userId,
+      status: newStatus,
+      fallbackProfile: matchedProfile,
+    );
+    if (updated != null) {
+      final idx = _firestoreUsers.indexWhere((u) => u.userId == userId);
+      if (idx >= 0) {
+        final nextUsers = List<UserProfileModel>.from(_firestoreUsers);
+        nextUsers[idx] = updated;
+        _firestoreUsers = nextUsers;
+      }
     }
 
     if (!mounted) return;
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
+        backgroundColor: approve ? AppColors.success : AppColors.danger,
         content: Text(
           approve
-              ? 'KYC $userName disetujui (Upgrade ke FinPay Premier).'
-              : 'Permohonan KYC $userName ditolak.',
+              ? 'KYC $userName disetujui (NIK telah terverifikasi & disimpan ke Firebase).'
+              : 'KYC $userName ditolak. User wajib mengisi ulang data NIK.',
         ),
       ),
     );
@@ -1542,7 +1696,20 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     final uid = u['id'] as String;
                     final status = u['kycStatus'] as String;
                     final isVerified = status == 'Terverifikasi';
-                    final nik = (u['nik'] as String?) ?? '3171029102910002';
+                    final isRejected =
+                        status.toLowerCase().contains('ditolak') ||
+                            status.toLowerCase().contains('upload ulang');
+                    final nik = (u['nik'] as String?) ?? '-';
+                    final badgeBg = isVerified
+                        ? AppColors.successLight
+                        : (isRejected
+                            ? AppColors.dangerLight
+                            : AppColors.goldLight);
+                    final badgeFg = isVerified
+                        ? AppColors.success
+                        : (isRejected
+                            ? AppColors.danger
+                            : const Color(0xFFB45309));
 
                     return Card(
                       elevation: 0,
@@ -1558,18 +1725,16 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                               width: 64,
                               height: 48,
                               decoration: BoxDecoration(
-                                color: isVerified
-                                    ? AppColors.successLight
-                                    : AppColors.primaryLight,
+                                color: badgeBg,
                                 borderRadius: AppRadius.smAll,
                               ),
                               child: Icon(
                                 isVerified
                                     ? Icons.verified_user_rounded
-                                    : Icons.badge_rounded,
-                                color: isVerified
-                                    ? AppColors.success
-                                    : AppColors.primary,
+                                    : (isRejected
+                                        ? Icons.gpp_bad_rounded
+                                        : Icons.badge_rounded),
+                                color: badgeFg,
                               ),
                             ),
                             const SizedBox(width: 16),
@@ -1579,19 +1744,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                                 children: [
                                   Row(
                                     children: [
-                                      Text(
-                                        u['name'] as String,
-                                        style: AppTextStyles.h3,
+                                      Flexible(
+                                        child: Text(
+                                          u['name'] as String,
+                                          style: AppTextStyles.h3,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
                                       const SizedBox(width: 8),
                                       PillBadge(
                                         label: status,
-                                        backgroundColor: isVerified
-                                            ? AppColors.successLight
-                                            : AppColors.goldLight,
-                                        foregroundColor: isVerified
-                                            ? AppColors.success
-                                            : const Color(0xFFB45309),
+                                        backgroundColor: badgeBg,
+                                        foregroundColor: badgeFg,
                                       ),
                                     ],
                                   ),
@@ -1623,20 +1788,53 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed: () => _handleKycDecision(
-                                  userId: uid,
-                                  approve: false,
+                              OutlinedButton.icon(
+                                onPressed: isRejected
+                                    ? null
+                                    : () => _handleKycDecision(
+                                          userId: uid,
+                                          approve: false,
+                                        ),
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
                                 ),
-                                child: const Text('Tolak'),
+                                label: Text(isRejected ? 'Ditolak' : 'Tolak'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.danger,
+                                  side: BorderSide(
+                                    color: isRejected
+                                        ? AppColors.border
+                                        : AppColors.danger,
+                                  ),
+                                ),
                               ),
-                            ] else
+                            ] else ...[
                               const PillBadge(
                                 label: 'KYC Disetujui',
                                 leadingIcon: Icons.check_circle_rounded,
                                 backgroundColor: AppColors.successLight,
                                 foregroundColor: AppColors.success,
                               ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                onPressed: () => _handleKycDecision(
+                                  userId: uid,
+                                  approve: false,
+                                ),
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('Tolak / Cabut'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.danger,
+                                  side: const BorderSide(
+                                    color: AppColors.danger,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

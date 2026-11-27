@@ -22,33 +22,16 @@ class AccountService {
 
   final ValueNotifier<UserProfileModel> userNotifier =
       ValueNotifier<UserProfileModel>(
-    UserProfileModel(
-      userId: FirebaseFirestoreConfig.defaultUserId,
-      fullName: DummyData.userName,
-      email: 'reza.pratama@email.com',
-      phoneNumber: DummyData.phoneNumber,
+    const UserProfileModel(
+      userId: '',
+      fullName: '',
+      email: '',
+      phoneNumber: '',
     ),
   );
 
   final ValueNotifier<List<LinkedAccountModel>> linkedAccountsNotifier =
-      ValueNotifier<List<LinkedAccountModel>>([
-    const LinkedAccountModel(
-      id: 'acc_bca_01',
-      userId: 'finpay_user_01',
-      bankName: 'BCA',
-      accountNumber: '8801204821',
-      holderName: 'Reza Pratama',
-      isPrimary: true,
-    ),
-    const LinkedAccountModel(
-      id: 'acc_mandiri_02',
-      userId: 'finpay_user_01',
-      bankName: 'Mandiri',
-      accountNumber: '1300097733',
-      holderName: 'Reza Pratama',
-      isPrimary: false,
-    ),
-  ]);
+      ValueNotifier<List<LinkedAccountModel>>([]);
 
   UserProfileModel get currentUser => userNotifier.value;
   List<LinkedAccountModel> get linkedAccounts => linkedAccountsNotifier.value;
@@ -58,8 +41,7 @@ class AccountService {
     final outgoing = DummyData.transactions.where(
       (t) => !t.isIncoming && t.dateGroup.toLowerCase().contains('hari ini'),
     );
-    final sum = outgoing.fold<int>(0, (acc, item) => acc + item.amount.abs());
-    return sum > 0 ? sum : 3650000;
+    return outgoing.fold<int>(0, (acc, item) => acc + item.amount.abs());
   }
 
   /// Update data kontak profil pengguna (Nama, Email, Nomor HP, Alamat) & sinkronkan ke koleksi `users`.
@@ -200,7 +182,9 @@ class AccountService {
     if (cleanCode.isEmpty) return null;
 
     try {
-      final url = Uri.parse('${FirebaseFirestoreConfig.baseUrl}/users');
+      final url = Uri.parse(
+        '${FirebaseFirestoreConfig.baseUrl}/users?pageSize=300',
+      );
       final response = await http.get(url).timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
@@ -356,14 +340,48 @@ class AccountService {
     return safeFallback;
   }
 
+  /// Mengambil seluruh daftar pengguna dari koleksi `users` pada Firebase Firestore.
+  Future<List<UserProfileModel>> fetchAllUsersFromFirestore() async {
+    if (!FirebaseFirestoreConfig.isConfigured) return const [];
+
+    try {
+      final url = Uri.parse(
+        '${FirebaseFirestoreConfig.baseUrl}/users?pageSize=300',
+      );
+      final response = await http.get(url).timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        final docs = (decoded['documents'] as List<dynamic>?) ?? [];
+        final users = <UserProfileModel>[];
+        for (final doc in docs) {
+          final docMap = doc as Map<String, dynamic>;
+          final fields = docMap['fields'] as Map<String, dynamic>?;
+          if (fields == null) continue;
+
+          final parsedMap = fromFirestoreFields(fields);
+          final namePath = (docMap['name'] as String?) ?? '';
+          final docId = namePath.contains('/')
+              ? namePath.split('/').last
+              : (parsedMap['userId']?.toString() ?? '');
+          users.add(UserProfileModel.fromMap(parsedMap, docId: docId));
+        }
+        return users;
+      }
+    } catch (_) {}
+
+    return const [];
+  }
+
   /// Mencari pengguna berdasarkan alamat email di koleksi `users` pada Firebase Firestore.
   Future<UserProfileModel?> findUserByEmailFromFirestore(String email) async {
     if (!FirebaseFirestoreConfig.isConfigured) return null;
     final cleanEmail = email.trim().toLowerCase();
 
     try {
-      final url =
-          Uri.parse('${FirebaseFirestoreConfig.baseUrl}/users?pageSize=300');
+      final url = Uri.parse(
+        '${FirebaseFirestoreConfig.baseUrl}/users?pageSize=300',
+      );
       final response = await http.get(url).timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
@@ -399,8 +417,9 @@ class AccountService {
     if (normalizedTarget.isEmpty) return null;
 
     try {
-      final url =
-          Uri.parse('${FirebaseFirestoreConfig.baseUrl}/users?pageSize=300');
+      final url = Uri.parse(
+        '${FirebaseFirestoreConfig.baseUrl}/users?pageSize=300',
+      );
       final response = await http.get(url).timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {

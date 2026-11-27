@@ -2,18 +2,61 @@ import 'dart:convert';
 
 import 'package:finpay/core/utils/pdf_statement_generator.dart';
 import 'package:finpay/data/dummy/dummy_data.dart';
+import 'package:finpay/data/models/linked_account_model.dart';
+import 'package:finpay/data/models/transaction_model.dart';
 import 'package:finpay/data/services/account_service.dart';
 import 'package:finpay/data/services/auth_service.dart';
 import 'package:finpay/data/services/transaction_service.dart';
+import 'package:finpay/data/services/wallet_service.dart';
 import 'package:finpay/data/services/wealth_service.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   late int initialCash;
   late int initialSaving;
 
-  setUp(() {
+  setUp(() async {
     FirebaseFirestoreConfig.projectId = '';
+    try {
+      await AuthService.instance.register(
+        fullName: 'Reza Pratama',
+        email: 'reza.pratama@email.com',
+        phoneNumber: '0812-3456-7890',
+        password: 'password123',
+        pin: '123456',
+        initialCash: 12350000,
+      );
+      await WalletService.instance.updateBalance(savingDelta: 2500000);
+      await TransactionService.instance.addTransaction(
+        const TransactionModel(
+          title: 'Top Up QRIS Admin',
+          dateTime: 'Hari Ini, 09:00',
+          channel: 'QRIS',
+          amount: 500000,
+          icon: Icons.add_circle_outline_rounded,
+          type: TransactionType.income,
+          referenceNumber: 'FPX-SEED-001',
+          category: 'Isi Saldo',
+          dateGroup: 'Hari Ini',
+        ),
+      );
+      AccountService.instance.linkedAccountsNotifier.value = const [
+        LinkedAccountModel(
+          id: 'acc_bca_01',
+          userId: 'reza',
+          bankName: 'BCA',
+          accountNumber: '8801204821',
+          holderName: 'Reza Pratama',
+          isPrimary: true,
+        ),
+      ];
+    } catch (_) {
+      await AuthService.instance.login(
+        email: 'reza.pratama@email.com',
+        password: 'password123',
+      );
+    }
     initialCash = DummyData.cashBalance;
     initialSaving = DummyData.savingBalance;
   });
@@ -22,7 +65,7 @@ void main() {
     DummyData.cashBalance = initialCash;
     DummyData.savingBalance = initialSaving;
     DummyData.totalBalance = initialCash + initialSaving;
-    FirebaseFirestoreConfig.projectId = 'finpay-app-4026a';
+    FirebaseFirestoreConfig.projectId = 'finpay-app-v2';
   });
 
   group('Tugas Pidi - AuthService, AccountService, & WealthService', () {
