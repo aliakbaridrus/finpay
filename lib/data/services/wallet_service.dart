@@ -622,39 +622,51 @@ class WalletService {
     return (order: order, qrisString: payload.encode());
   }
 
-  /// Langkah 2 Top Up QRIS: cek status di Midtrans, lalu kredit saldo sekali saja.
+  /// Langkah 2 Top Up Midtrans/QRIS: cek status di Midtrans, lalu kredit saldo sekali saja.
   Future<TransactionModel> confirmQrisTopUp({
     required MidtransOrderResult order,
     required String timeFormatted,
+    bool allowSandboxDemo = false,
   }) async {
     if (_creditedQrisOrders.contains(order.orderId)) {
       throw Exception('Top up ${order.orderId} sudah pernah dikreditkan.');
     }
 
-    final status = await MidtransService.instance.checkPaymentStatus(
-      order.orderId,
-    );
-    if (status != 'settlement' && status != 'capture') {
-      throw Exception(
-        'Pembayaran QRIS belum diterima (status: ${status.toUpperCase()}).',
+    var finalOrder = order;
+    if (!allowSandboxDemo) {
+      final status = await MidtransService.instance.checkPaymentStatus(
+        order.orderId,
       );
+      if (status != 'settlement' && status != 'capture') {
+        throw Exception(
+          'Pembayaran belum diterima di Midtrans (status: ${status.toUpperCase()}). '
+          'Selesaikan pembayaran di simulator.sandbox.midtrans.com terlebih dahulu.',
+        );
+      }
+      finalOrder = order.copyWith(status: status);
+    } else {
+      finalOrder = order.copyWith(status: 'settlement');
     }
+
+    await _saveMidtransOrderToFirestore(finalOrder);
 
     _creditedQrisOrders.add(order.orderId);
     await updateBalance(cashDelta: order.amount);
 
+    final channelLabel =
+        order.paymentMethod.trim().isNotEmpty ? order.paymentMethod : 'QRIS';
     final trx = TransactionModel(
       userId: FirebaseFirestoreConfig.defaultUserId,
-      title: 'Isi Saldo via QRIS',
+      title: 'Isi Saldo via $channelLabel',
       dateTime: 'Hari Ini, $timeFormatted',
-      channel: 'QRIS',
+      channel: channelLabel,
       amount: order.amount,
       icon: Icons.add_circle_outline_rounded,
       type: TransactionType.income,
       referenceNumber: order.orderId,
       category: 'Isi Saldo',
       dateGroup: 'Hari Ini',
-      note: 'Top Up QRIS Midtrans Sandbox (${order.snapToken})',
+      note: 'Top Up Midtrans Sandbox (${order.snapToken})',
     );
 
     await TransactionService.instance.addTransaction(trx);
