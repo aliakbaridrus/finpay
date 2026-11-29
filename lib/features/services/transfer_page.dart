@@ -955,15 +955,18 @@ class _TransferAmountPageState extends State<_TransferAmountPage> {
     );
     if (!pinVerified || !mounted) return;
 
-    // Langkah 8b: Untuk Transfer ke Rekening Bank, gunakan Midtrans Snap sebagai jembatan pembayaran.
+    // Langkah 8b: Untuk Transfer ke Rekening Bank, gunakan Midtrans Snap yang langsung terkunci ke bank tujuan.
     // Untuk Ke Sesama FinPay, transfer langsung memotong sumber dana dan masuk ke akun penerima.
     MidtransSnapBridgeResult? bridgeResult;
     if (widget.target.isBank) {
+      final rawBank = (widget.target.bankName ?? widget.target.channelLabel).trim();
+      final targetBank = rawBank.isNotEmpty ? rawBank : 'BCA';
       bridgeResult = await showMidtransSnapSimulator(
         context,
-        merchantTitle: 'FinPay Transfer Bank',
+        merchantTitle: 'Transfer ke $targetBank',
         amount: amount,
         recipientLabel: '${widget.target.name} (${widget.target.identifier})',
+        lockedBankName: targetBank,
       );
       if (bridgeResult == null || !mounted) return;
     }
