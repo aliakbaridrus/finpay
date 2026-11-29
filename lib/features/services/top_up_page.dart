@@ -112,6 +112,7 @@ class _TopUpPageState extends State<TopUpPage> {
       await WalletService.instance.confirmQrisTopUp(
         order: bridgeResult.order,
         timeFormatted: timeFormatted,
+        allowSandboxDemo: bridgeResult.isDemoApproved,
       );
       final order = bridgeResult.order;
 
