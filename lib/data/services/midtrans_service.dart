@@ -288,6 +288,8 @@ class MidtransService {
               }
             }
 
+            final liveStatus =
+                (data['transaction_status'] as String?) ?? 'pending';
             final result = MidtransOrderResult(
               orderId: orderId,
               userId: userId,
@@ -296,7 +298,7 @@ class MidtransService {
               snapToken: (data['transaction_id'] as String?) ?? 'core-$orderId',
               redirectUrl: resolvedUrl,
               vaNumber: resolvedVa,
-              status: 'settlement',
+              status: liveStatus,
               createdAt: DateTime.now(),
             );
             _ordersCache[orderId] = result;
