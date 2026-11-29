@@ -18,10 +18,12 @@ class MidtransSnapBridgeResult {
   const MidtransSnapBridgeResult({
     required this.order,
     required this.paymentMethod,
+    this.isDemoApproved = false,
   });
 
   final MidtransOrderResult order;
   final String paymentMethod;
+  final bool isDemoApproved;
 }
 
 /// Menampilkan dialog **Midtrans Snap Payment Simulator** (3 layar interaktif:
@@ -33,6 +35,7 @@ Future<MidtransSnapBridgeResult?> showMidtransSnapSimulator(
   required int amount,
   String? recipientLabel,
   String? initialMethod,
+  String? lockedBankName,
 }) {
   return showDialog<MidtransSnapBridgeResult>(
     context: context,
@@ -47,6 +50,7 @@ Future<MidtransSnapBridgeResult?> showMidtransSnapSimulator(
           amount: amount,
           recipientLabel: recipientLabel,
           initialMethod: initialMethod,
+          lockedBankName: lockedBankName,
         ),
       ),
     ),
@@ -61,12 +65,14 @@ class _MidtransSnapModal extends StatefulWidget {
     required this.amount,
     this.recipientLabel,
     this.initialMethod,
+    this.lockedBankName,
   });
 
   final String merchantTitle;
   final int amount;
   final String? recipientLabel;
   final String? initialMethod;
+  final String? lockedBankName;
 
   @override
   State<_MidtransSnapModal> createState() => _MidtransSnapModalState();
@@ -83,9 +89,13 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
   bool _showHowToPay = false;
   bool _saveCard = true;
   bool _isSettling = false;
+  bool _isCreatingCharge = false;
   String _selectedBank = 'BCA';
   int _remainingSeconds = 59 * 60 + 32;
   Timer? _countdownTimer;
+  MidtransOrderResult? _liveOrder;
+  String? _liveOrderMethod;
+  String? _statusNotice;
 
   final TextEditingController _cardNumberController =
       TextEditingController(text: '4811-1111-1111-1114');
@@ -100,15 +110,24 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
     final ts = DateTime.now().millisecondsSinceEpoch.toString();
     _orderId = 'FPX-${ts.substring(ts.length - 8)}';
 
-    final lower = (widget.initialMethod ?? '').toLowerCase();
-    if (lower.contains('qris') || lower.contains('gopay')) {
-      _step = _SnapStep.gopayQris;
-    } else if (lower.contains('kartu') || lower.contains('card')) {
-      _step = _SnapStep.creditCard;
-    } else if (lower.contains('bank') || lower.contains('va')) {
+    final lockedBank = widget.lockedBankName?.trim();
+    if (lockedBank != null && lockedBank.isNotEmpty) {
+      _selectedBank = _normalizeBankCode(lockedBank);
       _step = _SnapStep.bankTransfer;
+      _ensureLiveCharge('$_selectedBank Virtual Account');
     } else {
-      _step = _SnapStep.methods;
+      final lower = (widget.initialMethod ?? '').toLowerCase();
+      if (lower.contains('qris') || lower.contains('gopay')) {
+        _step = _SnapStep.gopayQris;
+        _ensureLiveCharge('GoPay/QRIS');
+      } else if (lower.contains('kartu') || lower.contains('card')) {
+        _step = _SnapStep.creditCard;
+      } else if (lower.contains('bank') || lower.contains('va')) {
+        _step = _SnapStep.bankTransfer;
+        _ensureLiveCharge('$_selectedBank Virtual Account');
+      } else {
+        _step = _SnapStep.methods;
+      }
     }
 
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -136,6 +155,11 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
   }
 
   String get _selectedVaNumber {
+    if (_liveOrder != null &&
+        _liveOrderMethod == '$_selectedBank Virtual Account' &&
+        _liveOrder!.vaNumber.trim().isNotEmpty) {
+      return _liveOrder!.vaNumber;
+    }
     final cleanPhone = AccountService.instance.currentUser.phoneNumber
         .replaceAll(RegExp(r'[^0-9]'), '');
     final suffix = cleanPhone.isNotEmpty ? cleanPhone : '081234567890';
@@ -160,25 +184,109 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
     );
   }
 
-  Future<void> _completePayment(String methodLabel) async {
-    if (_isSettling) return;
-    setState(() => _isSettling = true);
+  Future<MidtransOrderResult?> _ensureLiveCharge(String methodLabel) async {
+    if (!FirebaseFirestoreConfig.isConfigured) return null;
+    if (_liveOrder != null && _liveOrderMethod == methodLabel) {
+      return _liveOrder;
+    }
+    if (_isCreatingCharge) return _liveOrder;
+
+    if (mounted) {
+      setState(() {
+        _isCreatingCharge = true;
+        _statusNotice = null;
+      });
+    }
 
     final activeUser = AccountService.instance.currentUser;
     final order = await MidtransService.instance.createSnapTransaction(
       userId: FirebaseFirestoreConfig.defaultUserId,
-      customerName: activeUser.fullName,
-      customerPhone: activeUser.phoneNumber,
+      customerName:
+          activeUser.fullName.isNotEmpty ? activeUser.fullName : 'FinPay User',
+      customerPhone: activeUser.phoneNumber.isNotEmpty
+          ? activeUser.phoneNumber
+          : '081234567890',
       customerEmail: activeUser.email,
       amount: widget.amount,
       paymentMethod: methodLabel,
     );
 
+    if (!mounted) return order;
+    setState(() {
+      _liveOrder = order;
+      _liveOrderMethod = methodLabel;
+      _orderId = order.orderId;
+      _isCreatingCharge = false;
+    });
+    return order;
+  }
+
+  Future<void> _completePayment(
+    String methodLabel, {
+    bool forceDemoSettlement = false,
+  }) async {
+    if (_isSettling) return;
+    setState(() {
+      _isSettling = true;
+      _statusNotice = null;
+    });
+
+    final activeUser = AccountService.instance.currentUser;
+    final order = (_liveOrder != null && _liveOrderMethod == methodLabel)
+        ? _liveOrder!
+        : await MidtransService.instance.createSnapTransaction(
+            userId: FirebaseFirestoreConfig.defaultUserId,
+            customerName: activeUser.fullName,
+            customerPhone: activeUser.phoneNumber,
+            customerEmail: activeUser.email,
+            amount: widget.amount,
+            paymentMethod: methodLabel,
+          );
+
     if (!mounted) return;
-    Navigator.pop(
-      context,
-      MidtransSnapBridgeResult(order: order, paymentMethod: methodLabel),
-    );
+    _liveOrder = order;
+    _liveOrderMethod = methodLabel;
+    _orderId = order.orderId;
+
+    if (forceDemoSettlement ||
+        !FirebaseFirestoreConfig.isConfigured ||
+        order.isSettled) {
+      Navigator.pop(
+        context,
+        MidtransSnapBridgeResult(
+          order: order.copyWith(status: 'settlement'),
+          paymentMethod: methodLabel,
+          isDemoApproved: forceDemoSettlement,
+        ),
+      );
+      return;
+    }
+
+    // Cek status pembayaran live ke Midtrans Sandbox API
+    final liveStatus =
+        await MidtransService.instance.checkPaymentStatus(order.orderId);
+    if (!mounted) return;
+
+    if (liveStatus == 'settlement' || liveStatus == 'capture') {
+      Navigator.pop(
+        context,
+        MidtransSnapBridgeResult(
+          order: order.copyWith(status: liveStatus),
+          paymentMethod: methodLabel,
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _isSettling = false;
+      _liveOrder = order.copyWith(status: liveStatus);
+      _statusNotice =
+          'Tagihan ${order.orderId} sudah tercatat di Midtrans Sandbox '
+          '(status: ${liveStatus.toUpperCase()}). Bayar melalui '
+          'simulator.sandbox.midtrans.com lalu tekan "Saya sudah bayar" lagi, '
+          'atau gunakan tombol Mode Demo di bawah.';
+    });
   }
 
   @override
@@ -388,7 +496,13 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
             _BrandChip('BRI', Color(0xFF00529C)),
             _BrandChip('Permata', Color(0xFF15803D)),
           ],
-          onTap: () => setState(() => _step = _SnapStep.bankTransfer),
+          onTap: () {
+            setState(() {
+              _step = _SnapStep.bankTransfer;
+              _statusNotice = null;
+            });
+            _ensureLiveCharge('$_selectedBank Virtual Account');
+          },
         ),
         const Divider(height: 24, color: Color(0xFFE2E8F0)),
         _MethodOptionTile(
@@ -399,7 +513,10 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
             _BrandChip('JCB', Color(0xFF0E4C96)),
             _BrandChip('AMEX', Color(0xFF006FCF)),
           ],
-          onTap: () => setState(() => _step = _SnapStep.creditCard),
+          onTap: () => setState(() {
+            _step = _SnapStep.creditCard;
+            _statusNotice = null;
+          }),
         ),
         const Divider(height: 24, color: Color(0xFFE2E8F0)),
         _MethodOptionTile(
@@ -408,7 +525,13 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
             _BrandChip('GoPay', Color(0xFF00AED6)),
             _BrandChip('QRIS', Color(0xFF0F172A)),
           ],
-          onTap: () => setState(() => _step = _SnapStep.gopayQris),
+          onTap: () {
+            setState(() {
+              _step = _SnapStep.gopayQris;
+              _statusNotice = null;
+            });
+            _ensureLiveCharge('GoPay/QRIS');
+          },
         ),
         const SizedBox(height: 16),
         Center(
@@ -558,6 +681,10 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_statusNotice != null) ...[
+          _buildPendingStatusBanner('Kartu Kredit/Debit Midtrans'),
+          const SizedBox(height: 10),
+        ],
         SizedBox(
           width: double.infinity,
           child: ElevatedButton(
@@ -678,11 +805,61 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
           ),
         ],
         const SizedBox(height: 14),
+        if (_liveOrder != null &&
+            _liveOrderMethod == 'GoPay/QRIS' &&
+            _liveOrder!.redirectUrl.contains('midtrans.com')) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'QR URL Midtrans Sandbox siap disimulasikan',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF334155)),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: _liveOrder!.redirectUrl),
+                    );
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'QR URL Midtrans disalin! Tempel di simulator.sandbox.midtrans.com',
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text(
+                    'Salin QR URL',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: _snapBlue,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (_statusNotice != null) ...[
+          _buildPendingStatusBanner('GoPay/QRIS'),
+          const SizedBox(height: 10),
+        ],
         SizedBox(
           width: double.infinity,
           child: ElevatedButton(
-            onPressed:
-                _isSettling ? null : () => _completePayment('GoPay/QRIS'),
+            onPressed: _isSettling || _isCreatingCharge
+                ? null
+                : () => _completePayment('GoPay/QRIS'),
             style: ElevatedButton.styleFrom(
               backgroundColor: _snapButtonDark,
               foregroundColor: Colors.white,
@@ -692,7 +869,11 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
               ),
             ),
             child: Text(
-              _isSettling ? 'Memverifikasi Midtrans...' : 'Saya sudah bayar',
+              _isCreatingCharge
+                  ? 'Membuat tagihan Midtrans...'
+                  : (_isSettling
+                      ? 'Memverifikasi Midtrans...'
+                      : 'Saya sudah bayar'),
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
             ),
           ),
@@ -701,46 +882,83 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
     );
   }
 
+  String _normalizeBankCode(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('bca')) return 'BCA';
+    if (lower.contains('mandiri')) return 'Mandiri';
+    if (lower.contains('bni')) return 'BNI';
+    if (lower.contains('bri')) return 'BRI';
+    if (lower.contains('permata')) return 'Permata';
+    return raw.replaceFirst(RegExp(r'^bank\s+', caseSensitive: false), '').trim();
+  }
+
   Widget _buildBankTransferStep() {
     const banks = ['BCA', 'Mandiri', 'BNI', 'BRI', 'Permata'];
+    final isLockedBank = (widget.lockedBankName ?? '').trim().isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        InkWell(
-          onTap: () => setState(() => _step = _SnapStep.methods),
-          child: Row(
+        if (isLockedBank)
+          Row(
             children: [
-              const Icon(Icons.arrow_back_rounded, size: 18),
-              const SizedBox(width: 8),
-              Text(
-                'Transfer bank',
-                style: AppTextStyles.h3.copyWith(fontWeight: FontWeight.w700),
+              const Icon(
+                Icons.account_balance_rounded,
+                size: 18,
+                color: _snapNavy,
               ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Transfer FinPay ke Bank $_selectedBank',
+                  style: AppTextStyles.h3.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              _BrandChip(_selectedBank, _snapBlue),
+            ],
+          )
+        else ...[
+          InkWell(
+            onTap: () => setState(() => _step = _SnapStep.methods),
+            child: Row(
+              children: [
+                const Icon(Icons.arrow_back_rounded, size: 18),
+                const SizedBox(width: 8),
+                Text(
+                  'Transfer bank',
+                  style: AppTextStyles.h3.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final bank in banks)
+                ChoiceChip(
+                  label: Text(bank),
+                  selected: _selectedBank == bank,
+                  selectedColor: _snapNavy,
+                  labelStyle: TextStyle(
+                    color: _selectedBank == bank
+                        ? Colors.white
+                        : const Color(0xFF334155),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                  onSelected: (_) {
+                    setState(() {
+                      _selectedBank = bank;
+                      _statusNotice = null;
+                    });
+                    _ensureLiveCharge('$bank Virtual Account');
+                  },
+                ),
             ],
           ),
-        ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final bank in banks)
-              ChoiceChip(
-                label: Text(bank),
-                selected: _selectedBank == bank,
-                selectedColor: _snapNavy,
-                labelStyle: TextStyle(
-                  color: _selectedBank == bank
-                      ? Colors.white
-                      : const Color(0xFF334155),
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
-                ),
-                onSelected: (_) => setState(() => _selectedBank = bank),
-              ),
-          ],
-        ),
+        ],
         const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.all(14),
@@ -792,11 +1010,15 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
             ],
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
+        if (_statusNotice != null) ...[
+          _buildPendingStatusBanner('$_selectedBank Virtual Account'),
+          const SizedBox(height: 10),
+        ],
         SizedBox(
           width: double.infinity,
           child: ElevatedButton(
-            onPressed: _isSettling
+            onPressed: _isSettling || _isCreatingCharge
                 ? null
                 : () => _completePayment('$_selectedBank Virtual Account'),
             style: ElevatedButton.styleFrom(
@@ -808,12 +1030,60 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
               ),
             ),
             child: Text(
-              _isSettling ? 'Memverifikasi Midtrans...' : 'Saya sudah bayar',
+              _isCreatingCharge
+                  ? 'Membuat No. VA Midtrans...'
+                  : (_isSettling
+                      ? 'Memverifikasi Midtrans...'
+                      : 'Saya sudah bayar'),
               style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildPendingStatusBanner(String methodLabel) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _statusNotice ?? '',
+            style: AppTextStyles.caption.copyWith(
+              color: const Color(0xFF92400E),
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: _isSettling
+                  ? null
+                  : () => _completePayment(
+                        methodLabel,
+                        forceDemoSettlement: true,
+                      ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF92400E),
+                side: const BorderSide(color: Color(0xFFF59E0B)),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+              child: const Text(
+                'Selesaikan Mode Demo (Tanpa Simulator Web)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
