@@ -6,6 +6,7 @@ import '../../core/theme/app_dimens.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../data/dummy/dummy_data.dart';
+import '../../data/services/account_service.dart';
 import '../../data/services/wallet_service.dart';
 import '../../shared/dialogs/widgets/midtrans_snap_simulator_dialog.dart';
 import '../../shared/widgets/app_card.dart';
@@ -28,48 +29,75 @@ class _TopUpPageState extends State<TopUpPage> {
 
   final List<int> _presetAmounts = [50000, 100000, 200000, 500000, 1000000];
 
-  final List<Map<String, String>> _vaMethods = const [
-    {
-      'name': 'QRIS (Semua Bank & E-Wallet)',
-      'code': 'QRIS-MIDTRANS-DYNAMIC',
-      'bank': 'QRIS',
-      'fee': 'Bebas Biaya • Instan 24 Jam via Midtrans QRIS',
-      'steps':
-          '1. Klik tombol Konfirmasi Top Up di bawah untuk membuat barcode QRIS\n2. Scan barcode QRIS dari m-BCA, Livin, BRImo, GoPay, OVO, atau DANA\n3. Konfirmasi pembayaran dan saldo FinPay otomatis masuk.'
-    },
-    {
-      'name': 'BCA Virtual Account',
-      'code': '88012 0812 3456 7890',
-      'bank': 'BCA',
-      'fee': 'Bebas Biaya • Midtrans Sandbox',
-      'steps':
-          '1. Buka m-BCA > m-Transfer > BCA Virtual Account\n2. Masukkan nomor VA 88012 0812 3456 7890\n3. Masukkan nominal top up\n4. Masukkan PIN m-BCA & konfirmasi.'
-    },
-    {
-      'name': 'Mandiri Virtual Account',
-      'code': '88013 0812 3456 7890',
-      'bank': 'Mandiri',
-      'fee': 'Bebas Biaya • Midtrans Sandbox',
-      'steps':
-          '1. Buka Livin by Mandiri > Bayar > Multipayment\n2. Pilih FinPay Top Up (88013)\n3. Masukkan nomor VA & nominal\n4. Konfirmasi transaksi.'
-    },
-    {
-      'name': 'BRI Virtual Account (BRIVA)',
-      'code': '88014 0812 3456 7890',
-      'bank': 'BRI',
-      'fee': 'Bebas Biaya • Midtrans Sandbox',
-      'steps':
-          '1. Buka BRImo > Pembayaran > BRIVA\n2. Masukkan nomor BRIVA FinPay\n3. Masukkan nominal & konfirmasi dengan PIN.'
-    },
-    {
-      'name': 'Indomaret / Alfamart',
-      'code': 'FINPAY-081234567890',
-      'bank': 'Retail',
-      'fee': 'Biaya Admin Rp 1.500 • Midtrans Sandbox',
-      'steps':
-          '1. Tunjukkan nomor HP FinPay ke kasir Indomaret/Alfamart\n2. Sebutkan nominal top up\n3. Kasir akan memproses dan berikan bukti struk.'
-    },
-  ];
+  String get _activePhoneDigits {
+    final raw = AccountService.instance.currentUser.phoneNumber.trim().isNotEmpty
+        ? AccountService.instance.currentUser.phoneNumber
+        : DummyData.phoneNumber;
+    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.isNotEmpty ? digits : '000000000000';
+  }
+
+  String get _formattedPhoneSpaced {
+    final d = _activePhoneDigits;
+    final buf = StringBuffer();
+    for (var i = 0; i < d.length; i++) {
+      if (i > 0 && i % 4 == 0) buf.write(' ');
+      buf.write(d[i]);
+    }
+    return buf.toString();
+  }
+
+  List<Map<String, String>> get _vaMethods {
+    final spacedPhone = _formattedPhoneSpaced;
+    final rawPhone = _activePhoneDigits;
+    final bcaVa = '88012 $spacedPhone';
+    final mandiriVa = '88013 $spacedPhone';
+    final briVa = '88014 $spacedPhone';
+    final retailCode = 'FINPAY-$rawPhone';
+
+    return [
+      {
+        'name': 'QRIS (Semua Bank & E-Wallet)',
+        'code': 'QRIS-MIDTRANS-DYNAMIC',
+        'bank': 'QRIS',
+        'fee': 'Bebas Biaya • Instan 24 Jam via Midtrans QRIS',
+        'steps':
+            '1. Klik tombol Konfirmasi Top Up di bawah untuk membuat barcode QRIS\n2. Scan barcode QRIS dari m-BCA, Livin, BRImo, GoPay, OVO, atau DANA\n3. Konfirmasi pembayaran dan saldo FinPay otomatis masuk.',
+      },
+      {
+        'name': 'BCA Virtual Account',
+        'code': bcaVa,
+        'bank': 'BCA',
+        'fee': 'Bebas Biaya • Midtrans Sandbox',
+        'steps':
+            '1. Buka m-BCA > m-Transfer > BCA Virtual Account\n2. Masukkan nomor VA $bcaVa (atau gunakan nomor VA dinamis Midtrans)\n3. Masukkan nominal top up\n4. Masukkan PIN m-BCA & konfirmasi.',
+      },
+      {
+        'name': 'Mandiri Virtual Account',
+        'code': mandiriVa,
+        'bank': 'Mandiri',
+        'fee': 'Bebas Biaya • Midtrans Sandbox',
+        'steps':
+            '1. Buka Livin by Mandiri > Bayar > Multipayment\n2. Pilih FinPay Top Up (88013)\n3. Masukkan nomor VA $mandiriVa & nominal\n4. Konfirmasi transaksi.',
+      },
+      {
+        'name': 'BRI Virtual Account (BRIVA)',
+        'code': briVa,
+        'bank': 'BRI',
+        'fee': 'Bebas Biaya • Midtrans Sandbox',
+        'steps':
+            '1. Buka BRImo > Pembayaran > BRIVA\n2. Masukkan nomor BRIVA $briVa\n3. Masukkan nominal & konfirmasi dengan PIN.',
+      },
+      {
+        'name': 'Indomaret / Alfamart',
+        'code': retailCode,
+        'bank': 'Retail',
+        'fee': 'Biaya Admin Rp 1.500 • Midtrans Sandbox',
+        'steps':
+            '1. Tunjukkan kode $retailCode ke kasir Indomaret/Alfamart\n2. Sebutkan nominal top up\n3. Kasir akan memproses dan berikan bukti struk.',
+      },
+    ];
+  }
 
   @override
   void dispose() {
