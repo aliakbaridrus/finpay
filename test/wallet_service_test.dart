@@ -1,5 +1,6 @@
 import 'package:finpay/data/dummy/dummy_data.dart';
 import 'package:finpay/data/models/transaction_model.dart';
+import 'package:finpay/data/services/account_service.dart';
 import 'package:finpay/data/services/auth_service.dart';
 import 'package:finpay/data/services/transaction_service.dart';
 import 'package:finpay/data/services/wallet_service.dart';
@@ -156,6 +157,92 @@ void main() {
           identifier: 'reza.pratama@email.com',
           secret: 'password123',
         );
+      },
+    );
+
+    test(
+      'validateDailyLimit menolak transfer, QRIS, dan tarik tunai yang melebihi limit harian',
+      () async {
+        final originalLimit = AccountService.instance.currentUser.dailyLimit;
+        await AccountService.instance.updateDailyLimit(1000000);
+        DummyData.transactions.clear();
+        TransactionService.instance.transactionsNotifier.value = [];
+
+        try {
+          // 1. Nominal tunggal melebihi limit Rp 1.000.000 wajib ditolak
+          await expectLater(
+            () => WalletService.instance.transferMoney(
+              recipient: '0812-9988-7766 (Budi)',
+              amount: 1200000,
+              isBankTransfer: false,
+              timeFormatted: '20:30',
+            ),
+            throwsA(
+              isA<Exception>().having(
+                (e) => e.toString(),
+                'message',
+                contains('melebihi batas limit harian'),
+              ),
+            ),
+          );
+
+          await expectLater(
+            () => WalletService.instance.payWithQris(
+              merchantName: 'Kopi Kenangan',
+              amount: 1100000,
+              timeFormatted: '20:31',
+            ),
+            throwsA(
+              isA<Exception>().having(
+                (e) => e.toString(),
+                'message',
+                contains('melebihi batas limit harian'),
+              ),
+            ),
+          );
+
+          await expectLater(
+            () => WalletService.instance.createCashoutCode(
+              amount: 1500000,
+              channelName: 'ATM BCA',
+              timeFormatted: '20:32',
+            ),
+            throwsA(
+              isA<Exception>().having(
+                (e) => e.toString(),
+                'message',
+                contains('melebihi batas limit harian'),
+              ),
+            ),
+          );
+
+          // 2. Transaksi kumulatif: Rp 700.000 sukses, lalu Rp 400.000 ditolak karena total > Rp 1.000.000
+          await WalletService.instance.transferMoney(
+            recipient: '0812-9988-7766 (Budi)',
+            amount: 700000,
+            isBankTransfer: false,
+            timeFormatted: '20:33',
+          );
+          expect(WalletService.instance.todayOutgoingTotal, 700000);
+          expect(WalletService.instance.remainingDailyLimit, 300000);
+
+          await expectLater(
+            () => WalletService.instance.payWithQris(
+              merchantName: 'Alfamart',
+              amount: 400000,
+              timeFormatted: '20:34',
+            ),
+            throwsA(
+              isA<Exception>().having(
+                (e) => e.toString(),
+                'message',
+                contains('Sisa limit hari ini: Rp 300.000'),
+              ),
+            ),
+          );
+        } finally {
+          await AccountService.instance.updateDailyLimit(originalLimit);
+        }
       },
     );
   });
