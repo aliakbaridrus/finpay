@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_dimens.dart';
@@ -20,15 +21,9 @@ class TransferActionSheet extends StatefulWidget {
 }
 
 class _TransferActionSheetState extends State<TransferActionSheet> {
-  final TextEditingController _recipientController = TextEditingController(
-    text: '0812-9988-7766 (Budi Santoso)',
-  );
-  final TextEditingController _amountController = TextEditingController(
-    text: '150000',
-  );
-  final TextEditingController _noteController = TextEditingController(
-    text: 'Patungan makan malam',
-  );
+  final TextEditingController _recipientController = TextEditingController();
+  final TextEditingController _amountController = TextEditingController();
+  final TextEditingController _noteController = TextEditingController();
   bool _isBankTransfer = false;
   bool _isProcessing = false;
 
@@ -53,6 +48,12 @@ class _TransferActionSheetState extends State<TransferActionSheet> {
     if (recipient.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Masukkan nomor HP atau rekening tujuan!')),
+      );
+      return;
+    }
+    if (amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Masukkan nominal transfer yang valid!')),
       );
       return;
     }
@@ -210,6 +211,9 @@ class _TransferActionSheetState extends State<TransferActionSheet> {
                       labelText: _isBankTransfer
                           ? 'Rekening Bank Tujuan'
                           : 'Nomor HP FinPay Tujuan',
+                      hintText: _isBankTransfer
+                          ? 'Contoh: BCA 8801204821'
+                          : 'Contoh: 081234567890 atau email',
                       prefixIcon: const Icon(
                         Icons.person_pin_rounded,
                         color: AppColors.primary,
@@ -221,9 +225,11 @@ class _TransferActionSheetState extends State<TransferActionSheet> {
                   TextField(
                     controller: _amountController,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     style: AppTextStyles.h3,
                     decoration: InputDecoration(
                       labelText: 'Nominal Transfer (Rp)',
+                      hintText: 'Contoh: 50000',
                       prefixIcon: const Icon(
                         Icons.payments_rounded,
                         color: AppColors.primary,
@@ -237,6 +243,7 @@ class _TransferActionSheetState extends State<TransferActionSheet> {
                     style: AppTextStyles.body,
                     decoration: InputDecoration(
                       labelText: 'Catatan Transfer (Opsional)',
+                      hintText: 'Tulis catatan singkat (opsional)',
                       prefixIcon: const Icon(
                         Icons.note_alt_rounded,
                         color: AppColors.textSecondary,
