@@ -114,50 +114,9 @@ class QrisService {
   }
 
   void _seedDefaultUserQrisRegistry() {
-    final defaults = [
-      (
-        userId: 'finpay_user_ali',
-        userName: 'Ali Akbar',
-        phone: '0813-8899-7766',
-        amount: null,
-      ),
-      (
-        userId: 'finpay_user_01',
-        userName: 'Reza Pratama',
-        phone: '0812-3456-7890',
-        amount: null,
-      ),
-      (
-        userId: 'finpay_user_02',
-        userName: 'Budi Santoso',
-        phone: '0812-9988-7766',
-        amount: null,
-      ),
-      (
-        userId: 'finpay_user_03',
-        userName: 'Siska Pertiwi',
-        phone: '0813-1122-3344',
-        amount: null,
-      ),
-    ];
-
-    for (final item in defaults) {
-      final payload = buildUserQris(
-        userId: item.userId,
-        userName: item.userName,
-        phoneNumber: item.phone,
-        amount: item.amount,
-      );
-      _userQrisMap[item.userId] = PublishedUserQris(
-        userId: item.userId,
-        userName: item.userName,
-        phoneNumber: item.phone,
-        nmid: payload.nmid,
-        qrisString: payload.encode(),
-        amount: item.amount,
-        updatedAt: DateTime.now(),
-      );
-    }
+    // Registri QRIS pengguna murni diambil dari koleksi `user_qris` Firebase Firestore
+    // serta QRIS yang dipublikasikan oleh akun aktif (tanpa akun dummy lokal).
+    _userQrisMap.clear();
     _notifyPublishedList();
   }
 
