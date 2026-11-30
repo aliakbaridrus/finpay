@@ -300,5 +300,16 @@ void main() {
         );
       },
     );
+
+    test(
+      'QrisService tidak menyertakan akun dummy lokal hardcoded di registri peer',
+      () {
+        final peerIds = QrisService.instance.publishedUserQrisNotifier.value
+            .map((e) => e.userId)
+            .toSet();
+        expect(peerIds.contains('finpay_user_02'), isFalse);
+        expect(peerIds.contains('finpay_user_03'), isFalse);
+      },
+    );
   });
 }
