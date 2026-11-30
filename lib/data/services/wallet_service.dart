@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/utils/currency_formatter.dart';
 import '../dummy/dummy_data.dart';
 import '../models/qris_model.dart';
 import '../models/transaction_model.dart';
@@ -41,6 +42,44 @@ class WalletService {
         savingBalance: DummyData.savingBalance,
         updatedAt: DateTime.now(),
       );
+
+  /// Total transaksi keluar (pengeluaran) milik pengguna aktif pada hari ini.
+  int get todayOutgoingTotal {
+    final activeUid = AccountService.instance.currentUser.userId.trim();
+    var total = 0;
+    for (final trx in DummyData.transactions) {
+      if (trx.type != TransactionType.expense) continue;
+      if (trx.dateGroup != 'Hari Ini') continue;
+      if (activeUid.isNotEmpty &&
+          trx.userId.isNotEmpty &&
+          trx.userId != activeUid) {
+        continue;
+      }
+      total += trx.amount.abs();
+    }
+    return total;
+  }
+
+  /// Sisa batas limit transaksi harian pengguna aktif hari ini.
+  int get remainingDailyLimit {
+    final limit = AccountService.instance.currentUser.dailyLimit;
+    if (limit <= 0) return 0;
+    return (limit - todayOutgoingTotal).clamp(0, limit);
+  }
+
+  /// Memvalidasi apakah nominal transaksi keluar masih dalam batas limit harian pengguna.
+  void validateDailyLimit(int amount) {
+    final limit = AccountService.instance.currentUser.dailyLimit;
+    if (limit <= 0) return;
+    final usedToday = todayOutgoingTotal;
+    if (usedToday + amount > limit) {
+      final remaining = (limit - usedToday).clamp(0, limit);
+      throw Exception(
+        'Transaksi melebihi batas limit harian (${CurrencyFormatter.rupiah(limit)}). '
+        'Sisa limit hari ini: ${CurrencyFormatter.rupiah(remaining)}.',
+      );
+    }
+  }
 
   /// Inisialisasi dokumen saldo awal untuk user baru (dapat dipanggil oleh AuthService milik Pidi).
   Future<void> initWallet(String userId, {int initialCash = 0}) async {
@@ -191,6 +230,7 @@ class WalletService {
     if (amount <= 0) {
       throw Exception('Nominal transfer harus lebih dari Rp 0.');
     }
+    validateDailyLimit(amount);
     if (!useLinkedAccount && amount > DummyData.cashBalance) {
       throw Exception('Saldo FinPay Cash kamu tidak mencukupi!');
     }
@@ -403,6 +443,7 @@ class WalletService {
       throw Exception('Nominal pembayaran QRIS harus lebih dari Rp 0.');
     }
     final total = amount + adminFee;
+    validateDailyLimit(total);
     if (total > DummyData.cashBalance) {
       throw Exception('Saldo FinPay Cash kamu tidak mencukupi!');
     }
@@ -679,6 +720,10 @@ class WalletService {
     required String channelName,
     required String timeFormatted,
   }) async {
+    if (amount <= 0) {
+      throw Exception('Nominal tarik tunai harus lebih dari Rp 0.');
+    }
+    validateDailyLimit(amount);
     if (amount > DummyData.cashBalance) {
       throw Exception('Saldo FinPay Cash kamu tidak mencukupi!');
     }
