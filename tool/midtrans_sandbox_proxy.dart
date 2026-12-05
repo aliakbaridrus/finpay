@@ -5,16 +5,31 @@ import 'dart:io';
 /// Proxy CORS ringan untuk menghubungkan FinPay (Flutter Web / Chrome)
 /// ke Midtrans Sandbox API (`app.sandbox.midtrans.com` & `api.sandbox.midtrans.com`).
 ///
+/// Server Key Midtrans dibaca secara aman dari file lokal `.env` (diabaikan oleh Git)
+/// atau environment variable `MIDTRANS_SERVER_KEY`, sehingga tidak pernah tertulis
+/// di dalam kode frontend maupun repository GitHub.
+///
 /// Cara menjalankan:
-/// ```bash
-/// dart run tool/midtrans_sandbox_proxy.dart
-/// ```
+/// 1. Salin `.env.example` menjadi `.env` lalu isi `MIDTRANS_SERVER_KEY=...`
+/// 2. Jalankan: `dart run tool/midtrans_sandbox_proxy.dart`
 Future<void> main(List<String> args) async {
   final port = args.isNotEmpty ? (int.tryParse(args.first) ?? 8787) : 8787;
+  final envServerKey = _loadMidtransServerKey();
+
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
   print(
     '[FinPay Midtrans Proxy] Aktif di http://localhost:$port -> Midtrans Sandbox API',
   );
+  if (envServerKey.isNotEmpty) {
+    print(
+      '[FinPay Midtrans Proxy] MIDTRANS_SERVER_KEY berhasil dimuat dari .env / environment.',
+    );
+  } else {
+    print(
+      '[FinPay Midtrans Proxy] PERINGATAN: MIDTRANS_SERVER_KEY belum diatur. '
+      'Buat file `.env` dari `.env.example` lalu isi MIDTRANS_SERVER_KEY.',
+    );
+  }
 
   final httpClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10);
@@ -42,6 +57,7 @@ Future<void> main(List<String> args) async {
           jsonEncode({
             'status': 'ok',
             'service': 'FinPay Midtrans Sandbox CORS Proxy',
+            'hasServerKey': envServerKey.isNotEmpty,
           }),
         );
         await request.response.close();
@@ -49,9 +65,16 @@ Future<void> main(List<String> args) async {
       }
 
       final outbound = await httpClient.openUrl(request.method, targetUri);
-      final authHeader = request.headers.value(HttpHeaders.authorizationHeader);
-      if (authHeader != null && authHeader.isNotEmpty) {
-        outbound.headers.set(HttpHeaders.authorizationHeader, authHeader);
+      final incomingAuth =
+          request.headers.value(HttpHeaders.authorizationHeader);
+      if (incomingAuth != null && incomingAuth.isNotEmpty) {
+        outbound.headers.set(HttpHeaders.authorizationHeader, incomingAuth);
+      } else if (envServerKey.isNotEmpty) {
+        final encoded = base64Encode(utf8.encode('$envServerKey:'));
+        outbound.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Basic $encoded',
+        );
       }
       outbound.headers.set(HttpHeaders.acceptHeader, 'application/json');
       outbound.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
@@ -82,6 +105,32 @@ Future<void> main(List<String> args) async {
       await request.response.close();
     }
   }
+}
+
+String _loadMidtransServerKey() {
+  final fromEnv = Platform.environment['MIDTRANS_SERVER_KEY']?.trim() ?? '';
+  if (fromEnv.isNotEmpty) return fromEnv;
+
+  for (final fileName in const ['.env', '.env.midtrans']) {
+    final file = File(fileName);
+    if (!file.existsSync()) continue;
+    for (final rawLine in file.readAsLinesSync()) {
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final eqIndex = line.indexOf('=');
+      if (eqIndex <= 0) continue;
+      final key = line.substring(0, eqIndex).trim();
+      if (key == 'MIDTRANS_SERVER_KEY') {
+        var value = line.substring(eqIndex + 1).trim();
+        if ((value.startsWith('"') && value.endsWith('"')) ||
+            (value.startsWith("'") && value.endsWith("'"))) {
+          value = value.substring(1, value.length - 1).trim();
+        }
+        if (value.isNotEmpty) return value;
+      }
+    }
+  }
+  return '';
 }
 
 void _applyCorsHeaders(HttpResponse response) {
