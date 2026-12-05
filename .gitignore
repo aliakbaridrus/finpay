@@ -46,3 +46,11 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Environment & Secrets (JANGAN PERNAH di-commit / di-push ke GitHub)
+.env
+.env.*
+!.env.example
+*.secret
+*service-account*.json
+*firebase-adminsdk*.json
