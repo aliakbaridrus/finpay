@@ -29,7 +29,20 @@ class MidtransOrderResult {
   final String status; // 'pending', 'settlement', 'expire', 'cancel'
   final DateTime createdAt;
 
-  bool get isSettled => status == 'settlement' || status == 'capture';
+  bool get isSettled {
+    final normalized = status.toLowerCase();
+    return normalized == 'settlement' || normalized == 'capture';
+  }
+
+  bool get isPending => status.toLowerCase() == 'pending';
+
+  bool get isFailedOrCancelled {
+    final normalized = status.toLowerCase();
+    return normalized == 'expire' ||
+        normalized == 'cancel' ||
+        normalized == 'deny' ||
+        normalized == 'failure';
+  }
 
   MidtransOrderResult copyWith({
     String? orderId,
@@ -140,6 +153,9 @@ class MidtransService {
   /// https://dashboard.sandbox.midtrans.com/settings/config_info
   static String serverKey = 'SB-Mid-server-HWaWdbmxEDTrykhhfX-PvE34';
   static String clientKey = 'SB-Mid-client-FinPaySandboxKey2026';
+
+  /// URL resmi Midtrans Sandbox Payment Simulator untuk melunasi VA/QRIS uji coba.
+  static const String simulatorUrl = 'https://simulator.sandbox.midtrans.com/';
 
   /// Opsional: alamat proxy lokal untuk Flutter Web (Chrome) agar tidak terkena CORS.
   /// Jalankan: `dart run tool/midtrans_sandbox_proxy.dart`
@@ -384,6 +400,31 @@ class MidtransService {
     return simulatedResult;
   }
 
+  /// Memasukkan atau memperbarui order di cache reaktif (berguna untuk sinkronisasi & pengujian).
+  void upsertOrder(MidtransOrderResult order) {
+    _ordersCache[order.orderId] = order;
+    _publishOrders();
+  }
+
+  /// Menyinkronkan perubahan status order ke koleksi `midtrans_orders` di Firebase Firestore.
+  Future<void> syncOrderToFirestore(MidtransOrderResult order) async {
+    if (!FirebaseFirestoreConfig.isConfigured) return;
+    try {
+      final url = Uri.parse(
+        '${FirebaseFirestoreConfig.baseUrl}/midtrans_orders/${order.orderId}',
+      );
+      await http
+          .patch(
+            url,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'fields': order.toFirestoreFields()}),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // Tetap aman menggunakan state lokal apabila jaringan sedang offline.
+    }
+  }
+
   /// Mengecek status pembayaran order dari Midtrans Sandbox API (`GET /v2/{orderId}/status`).
   Future<String> checkPaymentStatus(String orderId) async {
     final isRealSandboxKey = FirebaseFirestoreConfig.isConfigured &&
@@ -408,8 +449,10 @@ class MidtransService {
               (data['transaction_status'] as String?) ?? 'settlement';
           final existing = _ordersCache[orderId];
           if (existing != null && existing.status != resolvedStatus) {
-            _ordersCache[orderId] = existing.copyWith(status: resolvedStatus);
+            final updated = existing.copyWith(status: resolvedStatus);
+            _ordersCache[orderId] = updated;
             _publishOrders();
+            await syncOrderToFirestore(updated);
           }
           return resolvedStatus;
         }
@@ -419,6 +462,54 @@ class MidtransService {
     }
 
     return _ordersCache[orderId]?.status ?? 'settlement';
+  }
+
+  /// Membatalkan order `PENDING` melalui Midtrans Core API (`POST /v2/{orderId}/cancel`)
+  /// lalu menyinkronkan status `cancel` ke state reaktif & koleksi `midtrans_orders` Firestore.
+  Future<String> cancelTransaction(String orderId) async {
+    final existing = _ordersCache[orderId];
+    if (existing != null && existing.isSettled) {
+      throw Exception('Order $orderId sudah berstatus Settlement dan tidak dapat dibatalkan.');
+    }
+
+    var resolvedStatus = 'cancel';
+    final isRealSandboxKey = FirebaseFirestoreConfig.isConfigured &&
+        !serverKey.contains('FinPaySandboxKey2026') &&
+        serverKey.startsWith('SB-Mid-server-');
+
+    if (isRealSandboxKey) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$_apiSandboxBaseUrl/$orderId/cancel'),
+              headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'Authorization': _basicAuthHeader,
+              },
+            )
+            .timeout(const Duration(seconds: 6));
+
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final apiStatus = data['transaction_status']?.toString();
+          if (apiStatus != null && apiStatus.isNotEmpty) {
+            resolvedStatus = apiStatus;
+          }
+        }
+      } catch (_) {
+        // Tetap tandai cancel di lokal jika offline / proxy belum aktif.
+      }
+    }
+
+    if (existing != null) {
+      final updated = existing.copyWith(status: resolvedStatus);
+      _ordersCache[orderId] = updated;
+      _publishOrders();
+      await syncOrderToFirestore(updated);
+    }
+
+    return resolvedStatus;
   }
 
   /// Mengambil daftar order Midtrans dari koleksi `midtrans_orders` di Firebase Firestore.
