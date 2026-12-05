@@ -148,11 +148,16 @@ class MidtransService {
   }
   static final MidtransService instance = MidtransService._();
 
-  /// Kredensial Midtrans Sandbox (Merchant Finpay — aliidrus3142@gmail.com).
-  /// Kelola Access Keys di:
-  /// https://dashboard.sandbox.midtrans.com/settings/config_info
-  static String serverKey = 'SB-Mid-server-HWaWdbmxEDTrykhhfX-PvE34';
-  static String clientKey = 'SB-Mid-client-FinPaySandboxKey2026';
+  /// Kredensial Midtrans Sandbox (disuntikkan lewat `--dart-define` atau file `.env` di proxy lokal).
+  /// JANGAN menuliskan Server Key secara langsung di kode sumber.
+  static String serverKey = const String.fromEnvironment(
+    'MIDTRANS_SERVER_KEY',
+    defaultValue: '',
+  );
+  static String clientKey = const String.fromEnvironment(
+    'MIDTRANS_CLIENT_KEY',
+    defaultValue: '',
+  );
 
   /// URL resmi Midtrans Sandbox Payment Simulator untuk melunasi VA/QRIS uji coba.
   static const String simulatorUrl = 'https://simulator.sandbox.midtrans.com/';
@@ -189,10 +194,25 @@ class MidtransService {
     ordersNotifier.value = sorted;
   }
 
-  /// Header Basic Auth standar Midtrans: `Basic base64(ServerKey + ":")`.
-  String get _basicAuthHeader {
-    final bytes = utf8.encode('$serverKey:');
-    return 'Basic ${base64Encode(bytes)}';
+  /// Menentukan apakah gateway Midtrans live boleh dipanggil:
+  /// - Pada Web (`kIsWeb`), proxy lokal (`tool/midtrans_sandbox_proxy.dart`) yang membaca
+  ///   `MIDTRANS_SERVER_KEY` dari file `.env` secara aman.
+  /// - Pada Android/Desktop, gunakan `--dart-define=MIDTRANS_SERVER_KEY=...`.
+  bool get _canCallLiveGateway =>
+      FirebaseFirestoreConfig.isConfigured &&
+      (kIsWeb || serverKey.trim().isNotEmpty);
+
+  /// Header autentikasi untuk request Midtrans Sandbox.
+  Map<String, String> _buildAuthHeaders({bool includeContentType = true}) {
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (includeContentType) 'Content-Type': 'application/json',
+    };
+    if (serverKey.trim().isNotEmpty) {
+      final bytes = utf8.encode('${serverKey.trim()}:');
+      headers['Authorization'] = 'Basic ${base64Encode(bytes)}';
+    }
+    return headers;
   }
 
   /// Membuat transaksi baru ke Midtrans Sandbox.
@@ -212,13 +232,9 @@ class MidtransService {
     final orderId = 'FPX-${timestamp.substring(timestamp.length - 8)}';
     final vaNumber = _generateVirtualAccount(paymentMethod, customerPhone);
 
-    // Hanya panggil jaringan ke Midtrans Sandbox jika Server Key asli sudah diisi
-    // dan tidak sedang dalam mode unit test offline.
-    final isRealSandboxKey = FirebaseFirestoreConfig.isConfigured &&
-        !serverKey.contains('FinPaySandboxKey2026') &&
-        serverKey.startsWith('SB-Mid-server-');
-
-    if (isRealSandboxKey) {
+    // Hanya panggil jaringan ke Midtrans Sandbox jika tidak sedang dalam mode unit test offline
+    // dan berjalan lewat proxy Web (.env) atau memiliki Server Key dari --dart-define.
+    if (_canCallLiveGateway) {
       final email = (customerEmail != null && customerEmail.trim().isNotEmpty)
           ? customerEmail.trim()
           : 'user@finpay.id';
@@ -263,11 +279,7 @@ class MidtransService {
         final chargeResp = await http
             .post(
               Uri.parse('$_apiSandboxBaseUrl/charge'),
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'Authorization': _basicAuthHeader,
-              },
+              headers: _buildAuthHeaders(),
               body: jsonEncode(chargePayload),
             )
             .timeout(const Duration(seconds: 6));
@@ -351,11 +363,7 @@ class MidtransService {
         final response = await http
             .post(
               Uri.parse(_snapSandboxUrl),
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'Authorization': _basicAuthHeader,
-              },
+              headers: _buildAuthHeaders(),
               body: jsonEncode(payload),
             )
             .timeout(const Duration(seconds: 6));
@@ -427,19 +435,12 @@ class MidtransService {
 
   /// Mengecek status pembayaran order dari Midtrans Sandbox API (`GET /v2/{orderId}/status`).
   Future<String> checkPaymentStatus(String orderId) async {
-    final isRealSandboxKey = FirebaseFirestoreConfig.isConfigured &&
-        !serverKey.contains('FinPaySandboxKey2026') &&
-        serverKey.startsWith('SB-Mid-server-');
-
-    if (isRealSandboxKey) {
+    if (_canCallLiveGateway) {
       try {
         final response = await http
             .get(
               Uri.parse('$_apiSandboxBaseUrl/$orderId/status'),
-              headers: {
-                'Accept': 'application/json',
-                'Authorization': _basicAuthHeader,
-              },
+              headers: _buildAuthHeaders(includeContentType: false),
             )
             .timeout(const Duration(seconds: 6));
 
@@ -473,20 +474,12 @@ class MidtransService {
     }
 
     var resolvedStatus = 'cancel';
-    final isRealSandboxKey = FirebaseFirestoreConfig.isConfigured &&
-        !serverKey.contains('FinPaySandboxKey2026') &&
-        serverKey.startsWith('SB-Mid-server-');
-
-    if (isRealSandboxKey) {
+    if (_canCallLiveGateway) {
       try {
         final response = await http
             .post(
               Uri.parse('$_apiSandboxBaseUrl/$orderId/cancel'),
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'Authorization': _basicAuthHeader,
-              },
+              headers: _buildAuthHeaders(),
             )
             .timeout(const Duration(seconds: 6));
 
