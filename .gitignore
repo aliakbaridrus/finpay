@@ -54,3 +54,4 @@ app.*.map.json
 *.secret
 *service-account*.json
 *firebase-adminsdk*.json
+env.json
