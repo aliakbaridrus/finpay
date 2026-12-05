@@ -142,11 +142,48 @@ void main() {
           await MidtransService.instance.checkPaymentStatus(result.orderId);
       expect(status, 'settlement');
     });
+
+    test('cancelTransaction mengubah order pending menjadi cancel dan menolak order settled', () async {
+      final pendingOrder = MidtransOrderResult(
+        orderId: 'FPX-PEND-001',
+        userId: 'finpay_user_01',
+        amount: 250000,
+        paymentMethod: 'BCA Virtual Account',
+        snapToken: 'core-fpx-pend-001',
+        redirectUrl: MidtransService.simulatorUrl,
+        vaNumber: '628153120932684558',
+        status: 'pending',
+        createdAt: DateTime(2026, 12, 5, 13, 30),
+      );
+      expect(pendingOrder.isPending, isTrue);
+      expect(pendingOrder.isFailedOrCancelled, isFalse);
+
+      MidtransService.instance.upsertOrder(pendingOrder);
+      final newStatus =
+          await MidtransService.instance.cancelTransaction('FPX-PEND-001');
+      expect(newStatus, 'cancel');
+
+      final updated = MidtransService.instance.orders
+          .firstWhere((o) => o.orderId == 'FPX-PEND-001');
+      expect(updated.isFailedOrCancelled, isTrue);
+      expect(updated.isPending, isFalse);
+
+      // Order yang sudah settlement tidak boleh bisa dibatalkan
+      final settledOrder = pendingOrder.copyWith(
+        orderId: 'FPX-SET-001',
+        status: 'settlement',
+      );
+      MidtransService.instance.upsertOrder(settledOrder);
+      await expectLater(
+        () => MidtransService.instance.cancelTransaction('FPX-SET-001'),
+        throwsA(isA<Exception>()),
+      );
+    });
   });
 
   group('AdminDashboardPage Live Integration Tests', () {
     testWidgets(
-      'AdminDashboardPage merender tab Midtrans Sandbox live dan menyetujui permohonan KYC',
+      'AdminDashboardPage merender tab Midtrans Sandbox live, aksi kontrol order, dan menyetujui permohonan KYC',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 1000);
         tester.view.devicePixelRatio = 1;
@@ -170,6 +207,19 @@ void main() {
           paymentMethod: 'BCA Virtual Account',
         );
 
+        final pendingOrder = MidtransOrderResult(
+          orderId: 'FPX-ADMIN-PEND',
+          userId: 'finpay_user_kyc',
+          amount: 100000,
+          paymentMethod: 'BCA Virtual Account',
+          snapToken: 'core-admin-pend',
+          redirectUrl: MidtransService.simulatorUrl,
+          vaNumber: '628153120932684558',
+          status: 'pending',
+          createdAt: DateTime.now().add(const Duration(seconds: 5)),
+        );
+        MidtransService.instance.upsertOrder(pendingOrder);
+
         await tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.light,
@@ -187,6 +237,23 @@ void main() {
 
         expect(find.text('Audit Transaksi Midtrans Sandbox'), findsOneWidget);
         expect(find.text(liveOrder.orderId), findsOneWidget);
+        expect(find.text('FPX-ADMIN-PEND'), findsOneWidget);
+        expect(find.text('PENDING'), findsWidgets);
+        expect(find.text('Buka Simulator'), findsOneWidget);
+        expect(find.text('Salin VA'), findsWidgets);
+        expect(find.text('Cek Status'), findsWidgets);
+        expect(find.text('Cancel'), findsWidgets);
+
+        // Uji tombol Cek Status Live
+        await tester.tap(find.text('Cek Status').first);
+        await tester.pump();
+        expect(find.textContaining('Status live'), findsOneWidget);
+
+        // Uji tombol Cancel Order pada order PENDING -> berubah jadi CANCEL
+        await tester.tap(find.text('Cancel').first);
+        await tester.pump();
+        expect(find.text('CANCEL'), findsWidgets);
+        expect(tester.takeException(), isNull);
 
         // Buka Tab Verifikasi KYC KTP
         await tester.tap(find.text('Verifikasi KYC KTP'));
