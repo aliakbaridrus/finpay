@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_dimens.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/currency_formatter.dart';
+import '../../core/utils/external_url_opener.dart';
 import '../../data/models/support_chat_model.dart';
 import '../../data/models/transaction_model.dart';
 import '../../data/models/user_profile_model.dart';
@@ -44,6 +46,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   List<UserProfileModel> _firestoreUsers = const [];
   final Map<String, bool> _blockedOverrides = <String, bool>{};
   final Map<String, String> _kycOverrides = <String, String>{};
+  final Set<String> _busyMidtransOrders = <String>{};
   Timer? _liveSyncTimer;
 
   @override
@@ -1476,6 +1479,145 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     );
   }
 
+  ({String label, Color bg, Color fg}) _midtransStatusStyle(
+    MidtransOrderResult order,
+  ) {
+    if (order.isSettled) {
+      return (
+        label: 'Settlement',
+        bg: AppColors.successLight,
+        fg: AppColors.success,
+      );
+    }
+    if (order.isPending) {
+      return (
+        label: 'PENDING',
+        bg: AppColors.warningLight,
+        fg: AppColors.warning,
+      );
+    }
+    if (order.isFailedOrCancelled) {
+      return (
+        label: order.status.toUpperCase(),
+        bg: AppColors.dangerLight,
+        fg: AppColors.danger,
+      );
+    }
+    return (
+      label: order.status.toUpperCase(),
+      bg: AppColors.primaryLight,
+      fg: AppColors.primary,
+    );
+  }
+
+  String _extractMidtransCopyValue(MidtransOrderResult order) {
+    final lowerMethod = order.paymentMethod.toLowerCase();
+    if ((lowerMethod.contains('qris') || lowerMethod.contains('gopay')) &&
+        order.redirectUrl.contains('midtrans.com')) {
+      return order.redirectUrl;
+    }
+    return order.vaNumber;
+  }
+
+  Future<void> _copyMidtransVa(MidtransOrderResult order) async {
+    final value = _extractMidtransCopyValue(order);
+    await Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('VA / QR ${order.orderId} disalin: $value'),
+          backgroundColor: AppColors.primary,
+        ),
+      );
+  }
+
+  Future<void> _openMidtransSimulator({MidtransOrderResult? order}) async {
+    if (order != null) {
+      final value = _extractMidtransCopyValue(order);
+      await Clipboard.setData(ClipboardData(text: value));
+    }
+    final opened = await openExternalUrl(MidtransService.simulatorUrl);
+    if (!opened) {
+      await Clipboard.setData(
+        const ClipboardData(text: MidtransService.simulatorUrl),
+      );
+    }
+    if (!mounted) return;
+    final msg = opened
+        ? (order != null
+            ? 'Membuka Midtrans Simulator (VA/QR ${order.orderId} sudah disalin).'
+            : 'Membuka Midtrans Payment Simulator...')
+        : 'Link Simulator disalin: ${MidtransService.simulatorUrl}';
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(content: Text(msg), backgroundColor: AppColors.primary),
+      );
+  }
+
+  Future<void> _checkMidtransLiveStatus(MidtransOrderResult order) async {
+    if (_busyMidtransOrders.contains(order.orderId)) return;
+    setState(() => _busyMidtransOrders.add(order.orderId));
+    try {
+      final latest =
+          await MidtransService.instance.checkPaymentStatus(order.orderId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Status live ${order.orderId}: ${latest.toUpperCase()}',
+            ),
+            backgroundColor: latest.toLowerCase() == 'settlement' ||
+                    latest.toLowerCase() == 'capture'
+                ? AppColors.success
+                : (latest.toLowerCase() == 'pending'
+                    ? AppColors.warning
+                    : AppColors.danger),
+          ),
+        );
+    } finally {
+      if (mounted) {
+        setState(() => _busyMidtransOrders.remove(order.orderId));
+      }
+    }
+  }
+
+  Future<void> _cancelMidtransOrder(MidtransOrderResult order) async {
+    if (_busyMidtransOrders.contains(order.orderId)) return;
+    setState(() => _busyMidtransOrders.add(order.orderId));
+    try {
+      final resolved =
+          await MidtransService.instance.cancelTransaction(order.orderId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Order ${order.orderId} dibatalkan (${resolved.toUpperCase()}).',
+            ),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _busyMidtransOrders.remove(order.orderId));
+      }
+    }
+  }
+
   // 5. MIDTRANS SANDBOX GATEWAY TAB
   Widget _buildMidtransTab() {
     return ValueListenableBuilder<List<MidtransOrderResult>>(
@@ -1484,6 +1626,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         final totalSettledAmount = orders
             .where((o) => o.isSettled)
             .fold<int>(0, (sum, o) => sum + o.amount);
+        final pendingCount = orders.where((o) => o.isPending).length;
 
         return Container(
           padding: const EdgeInsets.all(24),
@@ -1499,11 +1642,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Audit Transaksi Midtrans Sandbox',
-                    style: AppTextStyles.h2,
+                  Flexible(
+                    child: Text(
+                      'Audit Transaksi Midtrans Sandbox',
+                      style: AppTextStyles.h2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  Row(
+                  const SizedBox(width: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       PillBadge(
                         label:
@@ -1511,11 +1662,25 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                         backgroundColor: AppColors.successLight,
                         foregroundColor: AppColors.success,
                       ),
-                      const SizedBox(width: 8),
-                      const PillBadge(
-                        label: 'Mode: Sandbox Simulator',
-                        backgroundColor: AppColors.primaryLight,
-                        foregroundColor: AppColors.primary,
+                      if (pendingCount > 0)
+                        PillBadge(
+                          label: '$pendingCount Pending',
+                          backgroundColor: AppColors.warningLight,
+                          foregroundColor: AppColors.warning,
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: () => _openMidtransSimulator(),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                        label: const Text('Buka Simulator'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.primary,
+                          side: const BorderSide(color: AppColors.primary),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ),
                     ],
                   ),
@@ -1531,11 +1696,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                 child: SingleChildScrollView(
                   child: Table(
                     columnWidths: const {
-                      0: FlexColumnWidth(1.6),
-                      1: FlexColumnWidth(1.4),
-                      2: FlexColumnWidth(2.2),
-                      3: FlexColumnWidth(1.6),
-                      4: FlexColumnWidth(1.2),
+                      0: FlexColumnWidth(1.3),
+                      1: FlexColumnWidth(1.1),
+                      2: FlexColumnWidth(1.9),
+                      3: FlexColumnWidth(1.3),
+                      4: FlexColumnWidth(1.0),
+                      5: FlexColumnWidth(2.4),
                     },
                     border: TableBorder(
                       horizontalInside: BorderSide(
@@ -1551,19 +1717,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                           _tableHeader('Nominal'),
                           _tableHeader('Kanal Virtual Account / QRIS'),
                           _tableHeader('Snap Token'),
-                          _tableHeader('Status Settlement'),
+                          _tableHeader('Status'),
+                          _tableHeader('Aksi Live Midtrans'),
                         ],
                       ),
-                      for (final order in orders)
-                        _midtransRow(
-                          order.orderId,
-                          order.amount,
-                          '${order.paymentMethod} (${order.vaNumber})',
-                          order.snapToken,
-                          order.isSettled
-                              ? 'Settlement'
-                              : order.status.toUpperCase(),
-                        ),
+                      for (final order in orders) _midtransRow(order),
                     ],
                   ),
                 ),
@@ -1575,31 +1733,133 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     );
   }
 
-  TableRow _midtransRow(String orderId, int amount, String channel, String token, String status) {
+  TableRow _midtransRow(MidtransOrderResult order) {
+    final statusStyle = _midtransStatusStyle(order);
+    final isBusy = _busyMidtransOrders.contains(order.orderId);
+    final canCancel = !order.isSettled && !order.isFailedOrCancelled;
+
     return TableRow(
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          child: Text(orderId, style: AppTextStyles.label.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
+          child: Text(
+            order.orderId,
+            style: AppTextStyles.label.copyWith(
+              color: AppColors.primary,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          child: Text(CurrencyFormatter.rupiah(amount), style: AppTextStyles.body.copyWith(fontWeight: FontWeight.bold)),
+          child: Text(
+            CurrencyFormatter.rupiah(order.amount),
+            style: AppTextStyles.body.copyWith(fontWeight: FontWeight.bold),
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          child: Text(channel, style: AppTextStyles.bodySmall),
+          child: Text(
+            '${order.paymentMethod} (${order.vaNumber})',
+            style: AppTextStyles.bodySmall,
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          child: Text(token, style: AppTextStyles.caption),
+          child: Text(
+            order.snapToken,
+            style: AppTextStyles.caption,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
           child: PillBadge(
-            label: status,
-            backgroundColor: AppColors.successLight,
-            foregroundColor: AppColors.success,
+            label: statusStyle.label,
+            backgroundColor: statusStyle.bg,
+            foregroundColor: statusStyle.fg,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _copyMidtransVa(order),
+                icon: const Icon(Icons.copy_rounded, size: 13),
+                label: const Text('Salin VA', style: TextStyle(fontSize: 11)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: const BorderSide(color: AppColors.border),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed:
+                    isBusy ? null : () => _checkMidtransLiveStatus(order),
+                icon: Icon(
+                  isBusy ? Icons.hourglass_top_rounded : Icons.refresh_rounded,
+                  size: 13,
+                ),
+                label: Text(
+                  isBusy ? 'Cek...' : 'Cek Status',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primary,
+                  side: const BorderSide(color: AppColors.primary),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              if (order.isPending)
+                OutlinedButton.icon(
+                  onPressed: () => _openMidtransSimulator(order: order),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 13),
+                  label: const Text(
+                    'Simulator',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.warning,
+                    side: const BorderSide(color: AppColors.warning),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              if (canCancel)
+                OutlinedButton.icon(
+                  onPressed: isBusy ? null : () => _cancelMidtransOrder(order),
+                  icon: const Icon(Icons.cancel_outlined, size: 13),
+                  label: const Text('Cancel', style: TextStyle(fontSize: 11)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    side: const BorderSide(color: AppColors.danger),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+            ],
           ),
         ),
       ],
@@ -1640,16 +1900,18 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
 
     if (!mounted) return;
     setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: approve ? AppColors.success : AppColors.danger,
-        content: Text(
-          approve
-              ? 'KYC $userName disetujui (NIK telah terverifikasi & disimpan ke Firebase).'
-              : 'KYC $userName ditolak. User wajib mengisi ulang data NIK.',
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: approve ? AppColors.success : AppColors.danger,
+          content: Text(
+            approve
+                ? 'KYC $userName disetujui (NIK telah terverifikasi & disimpan ke Firebase).'
+                : 'KYC $userName ditolak. User wajib mengisi ulang data NIK.',
+          ),
         ),
-      ),
-    );
+      );
   }
 
   // 6. KYC VERIFICATION TAB
