@@ -45,8 +45,12 @@ class AuthService {
   AuthService._();
   static final AuthService instance = AuthService._();
 
-  /// Firebase Web API Key (Ganti dengan Web API Key dari Firebase Console jika ingin panggil endpoint IdentityToolkit).
-  static String firebaseWebApiKey = 'AIzaSyFinPaySandboxKey2026';
+  /// Firebase Web API Key opsional (disuntikkan via `--dart-define=FIREBASE_WEB_API_KEY=...`,
+  /// tidak di-hardcode di kode sumber).
+  static String firebaseWebApiKey = const String.fromEnvironment(
+    'FIREBASE_WEB_API_KEY',
+    defaultValue: '',
+  );
 
   /// Status apakah pengguna sudah login ke dalam aplikasi.
   final ValueNotifier<bool> isLoggedInNotifier = ValueNotifier<bool>(false);
@@ -398,9 +402,8 @@ class AuthService {
         _initialRezaGoals.length +
         _initialRezaLoans.length;
 
-    // 1. Coba panggil Firebase Auth REST API bila API Key asli tersedia
-    final isRealApiKey = !firebaseWebApiKey.contains('FinPaySandboxKey2026') &&
-        firebaseWebApiKey.startsWith('AIza');
+    // 1. Coba panggil Firebase Auth REST API bila API Key asli tersedia via --dart-define
+    final isRealApiKey = firebaseWebApiKey.trim().isNotEmpty;
     if (isRealApiKey) {
       try {
         final url = Uri.parse(
@@ -785,9 +788,8 @@ class AuthService {
     final now = DateTime.now();
     var uid = 'user_${now.millisecondsSinceEpoch}';
 
-    // Panggil Firebase Auth signUp jika Web API Key asli sudah dikonfigurasi
-    final isRealApiKey = !firebaseWebApiKey.contains('FinPaySandboxKey2026') &&
-        firebaseWebApiKey.startsWith('AIza');
+    // Panggil Firebase Auth signUp jika Web API Key asli sudah dikonfigurasi via --dart-define
+    final isRealApiKey = firebaseWebApiKey.trim().isNotEmpty;
     if (isRealApiKey) {
       try {
         final url = Uri.parse(
