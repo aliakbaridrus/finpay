@@ -13,8 +13,11 @@ import 'dart:io';
 /// 1. Salin `.env.example` menjadi `.env` lalu isi `MIDTRANS_SERVER_KEY=...`
 /// 2. Jalankan: `dart run tool/midtrans_sandbox_proxy.dart`
 Future<void> main(List<String> args) async {
-  final port = args.isNotEmpty ? (int.tryParse(args.first) ?? 8787) : 8787;
-  final envServerKey = _loadMidtransServerKey();
+  final env = _loadEnvMap();
+  final envPort = int.tryParse(env['MIDTRANS_PROXY_PORT'] ?? '');
+  final port =
+      args.isNotEmpty ? (int.tryParse(args.first) ?? envPort ?? 8787) : (envPort ?? 8787);
+  final envServerKey = env['MIDTRANS_SERVER_KEY'] ?? '';
 
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
   print(
@@ -107,9 +110,8 @@ Future<void> main(List<String> args) async {
   }
 }
 
-String _loadMidtransServerKey() {
-  final fromEnv = Platform.environment['MIDTRANS_SERVER_KEY']?.trim() ?? '';
-  if (fromEnv.isNotEmpty) return fromEnv;
+Map<String, String> _loadEnvMap() {
+  final values = <String, String>{};
 
   for (final fileName in const ['.env', '.env.midtrans']) {
     final file = File(fileName);
@@ -120,17 +122,25 @@ String _loadMidtransServerKey() {
       final eqIndex = line.indexOf('=');
       if (eqIndex <= 0) continue;
       final key = line.substring(0, eqIndex).trim();
-      if (key == 'MIDTRANS_SERVER_KEY') {
-        var value = line.substring(eqIndex + 1).trim();
-        if ((value.startsWith('"') && value.endsWith('"')) ||
-            (value.startsWith("'") && value.endsWith("'"))) {
-          value = value.substring(1, value.length - 1).trim();
-        }
-        if (value.isNotEmpty) return value;
+      var value = line.substring(eqIndex + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.substring(1, value.length - 1).trim();
+      }
+      if (key.isNotEmpty && value.isNotEmpty) {
+        values[key] = value;
       }
     }
   }
-  return '';
+
+  for (final key in const ['MIDTRANS_SERVER_KEY', 'MIDTRANS_PROXY_PORT']) {
+    final fromSystem = Platform.environment[key]?.trim() ?? '';
+    if (fromSystem.isNotEmpty) {
+      values[key] = fromSystem;
+    }
+  }
+
+  return values;
 }
 
 void _applyCorsHeaders(HttpResponse response) {
