@@ -1,5 +1,5 @@
-/// Tujuan alur verifikasi: daftar akun baru, pemulihan PIN, atau pemulihan Password.
-enum AuthPurpose { register, resetPin, resetPassword }
+/// Tujuan alur verifikasi: daftar akun baru, login, pemulihan PIN, atau pemulihan Password.
+enum AuthPurpose { register, login, resetPin, resetPassword }
 
 /// Data yang dibawa antar halaman dalam satu alur (data diri -> OTP ->
 /// buat PIN -> sukses).

@@ -7,7 +7,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_dimens.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../data/services/auth_service.dart';
-import '../../main/main_page.dart';
+import '../data/auth_flow_args.dart';
 import '../data/auth_repository.dart';
 import '../utils/auth_validators.dart';
 import '../utils/phone_input_formatter.dart';
@@ -19,6 +19,7 @@ import '../widgets/auth_text_field.dart';
 import '../widgets/shake.dart';
 import 'forgot_password_page.dart';
 import 'onboarding_page.dart';
+import 'otp_page.dart';
 import 'register_page.dart';
 
 /// Login: tab Nomor HP / Email dengan Password saja.
@@ -118,13 +119,6 @@ class _LoginPageState extends State<LoginPage> {
     });
   }
 
-  void _goHome() {
-    Navigator.of(context).pushAndRemoveUntil(
-      authRoute<void>(const MainPage()),
-      (route) => false,
-    );
-  }
-
   Future<void> _submit() async {
     if (_loading || _locked) return;
     if (!_validate()) {
@@ -155,7 +149,24 @@ class _LoginPageState extends State<LoginPage> {
     if (!mounted) return;
 
     if (user != null) {
-      _goHome();
+      // Tahan sesi login sampai OTP WhatsApp berhasil diverifikasi.
+      AuthService.instance.isLoggedInNotifier.value = false;
+      setState(() => _loading = false);
+      final targetPhone = AuthValidators.normalizePhone(user.phoneNumber);
+      Navigator.of(context).push(
+        authRoute<void>(
+          OtpPage(
+            args: AuthFlowArgs(
+              purpose: AuthPurpose.login,
+              phone: targetPhone.isNotEmpty
+                  ? targetPhone
+                  : AuthValidators.normalizePhone(identifier),
+              name: user.fullName,
+              email: user.email,
+            ),
+          ),
+        ),
+      );
       return;
     }
 

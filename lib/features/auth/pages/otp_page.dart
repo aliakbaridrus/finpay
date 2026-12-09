@@ -7,23 +7,20 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_dimens.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../data/services/auth_service.dart';
+import '../../../data/services/fonnte_otp_service.dart';
+import '../../main/main_page.dart';
 import '../auth_config.dart';
 import '../data/auth_flow_args.dart';
 import '../data/auth_repository.dart';
-import '../widgets/auth_routes.dart';
 import '../widgets/auth_hero_scaffold.dart';
+import '../widgets/auth_routes.dart';
 import '../widgets/pin_pad.dart';
 import '../widgets/shake.dart';
 import 'create_pin_page.dart';
 import 'reset_password_page.dart';
 
-enum _Channel { sms, whatsapp }
-
-/// Langkah 2: verifikasi kode OTP 4 digit. Bisa dikirim lewat SMS atau
-/// WhatsApp, ada hitung mundur kirim ulang, dan setelah 3 kali salah
-/// pengguna harus meminta kode baru.
-///
-/// DEMO: kode OTP yang benar adalah `AuthConfig.demoOtp` (1234).
+/// Langkah 2: verifikasi kode OTP 4 digit yang dikirim melalui WhatsApp (Fonnte API).
+/// Memiliki hitung mundur kirim ulang dan pembatasan 3 kali percobaan salah.
 class OtpPage extends StatefulWidget {
   const OtpPage({super.key, required this.args});
 
@@ -40,27 +37,59 @@ class _OtpPageState extends State<OtpPage> {
 
   String _code = '';
   String? _error;
+  String? _deliveryNotice;
+  bool _sentViaFonnte = false;
+  bool _sending = false;
   int _wrong = 0;
   int _shake = 0;
   int _seconds = _resendSeconds;
-  _Channel _channel = _Channel.sms;
   Timer? _timer;
 
   bool get _blocked => _wrong >= _maxWrong;
+  bool get _isLogin => widget.args.purpose == AuthPurpose.login;
   bool get _isResetPin => widget.args.purpose == AuthPurpose.resetPin;
   bool get _isResetPassword => widget.args.purpose == AuthPurpose.resetPassword;
   bool get _isReset => _isResetPin || _isResetPassword;
 
+  String get _purposeLabel => switch (widget.args.purpose) {
+        AuthPurpose.login => 'Masuk Akun FinPay',
+        AuthPurpose.register => 'Pendaftaran Akun Baru',
+        AuthPurpose.resetPassword => 'Reset Password',
+        AuthPurpose.resetPin => 'Reset PIN',
+      };
+
   @override
   void initState() {
     super.initState();
-    _startTimer();
+    _dispatchWhatsAppOtp();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _dispatchWhatsAppOtp() async {
+    setState(() {
+      _sending = true;
+      _deliveryNotice = null;
+    });
+    _startTimer();
+
+    final result = await FonnteOtpService.instance.sendOtp(
+      phone: widget.args.phone,
+      purposeLabel: _purposeLabel,
+    );
+    if (!mounted) return;
+
+    setState(() {
+      _sending = false;
+      _sentViaFonnte = result.sentViaFonnte;
+      _deliveryNotice = result.sentViaFonnte
+          ? 'Kode OTP 4 digit berhasil dikirim ke WhatsApp $_maskedPhone.'
+          : result.errorMessage;
+    });
   }
 
   void _startTimer() {
@@ -88,11 +117,8 @@ class _OtpPageState extends State<OtpPage> {
     return '00:$s';
   }
 
-  String get _channelLabel =>
-      _channel == _Channel.sms ? 'SMS' : 'WhatsApp';
-
   void _onDigit(String digit) {
-    if (_code.length >= _length || _blocked) return;
+    if (_code.length >= _length || _blocked || _sending) return;
     setState(() {
       _code += digit;
       _error = null;
@@ -110,17 +136,33 @@ class _OtpPageState extends State<OtpPage> {
   }
 
   Future<void> _verify() async {
-    if (_code != AuthConfig.demoOtp) {
+    final check = FonnteOtpService.instance.verifyOtp(
+      phone: widget.args.phone,
+      inputCode: _code,
+    );
+
+    if (!check.valid) {
       HapticFeedback.heavyImpact();
       final wrong = _wrong + 1;
       setState(() {
         _wrong = wrong;
         _code = '';
         _shake++;
-        _error = wrong >= _maxWrong
-            ? 'Terlalu banyak percobaan. Minta kode baru.'
-            : 'Kode OTP salah. Sisa percobaan: ${_maxWrong - wrong}x.';
+        _error = check.error ??
+            (wrong >= _maxWrong
+                ? 'Terlalu banyak percobaan. Minta kode baru.'
+                : 'Kode OTP salah. Sisa percobaan: ${_maxWrong - wrong}x.');
       });
+      return;
+    }
+
+    // Login: aktifkan sesi dan masuk ke Beranda.
+    if (_isLogin) {
+      AuthService.instance.isLoggedInNotifier.value = true;
+      Navigator.of(context).pushAndRemoveUntil(
+        authRoute<void>(const MainPage()),
+        (route) => false,
+      );
       return;
     }
 
@@ -151,33 +193,103 @@ class _OtpPageState extends State<OtpPage> {
     Navigator.of(context).push(authRoute<void>(CreatePinPage(args: widget.args)));
   }
 
-  void _resend() {
+  Future<void> _resend() async {
     setState(() {
       _code = '';
       _error = null;
       _wrong = 0;
     });
-    _startTimer();
+    await _dispatchWhatsAppOtp();
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Kode OTP baru dikirim lewat $_channelLabel')),
+      SnackBar(
+        content: Text(
+          _sentViaFonnte
+              ? 'Kode OTP baru berhasil dikirim ke WhatsApp $_maskedPhone'
+              : 'Mengirim ulang kode OTP WhatsApp...',
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final canResend = _seconds <= 0 || _blocked;
+    final canResend = (_seconds <= 0 || _blocked) && !_sending;
 
     return AuthHeroScaffold(
-      title: 'Verifikasi nomor HP',
+      title: 'Verifikasi WhatsApp',
       subtitle:
-          'Masukkan 4 digit kode yang dikirim lewat $_channelLabel ke $_maskedPhone',
+          'Masukkan 4 digit kode OTP yang dikirim ke WhatsApp $_maskedPhone untuk $_purposeLabel.',
       children: [
-        _buildChannelSwitch(),
-        const SizedBox(height: AppSpacing.xxl),
+        // Badge status pengiriman WhatsApp (Fonnte)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm + 2,
+          ),
+          decoration: BoxDecoration(
+            color: _sending
+                ? AppColors.primaryLight
+                : (_sentViaFonnte
+                    ? AppColors.successLight
+                    : AppColors.goldLight),
+            borderRadius: AppRadius.mdAll,
+            border: Border.all(
+              color: (_sending
+                      ? AppColors.primary
+                      : (_sentViaFonnte
+                          ? AppColors.success
+                          : const Color(0xFFB45309)))
+                  .withValues(alpha: 0.3),
+            ),
+          ),
+          child: Row(
+            children: [
+              if (_sending)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.primary,
+                  ),
+                )
+              else
+                Icon(
+                  _sentViaFonnte
+                      ? Icons.mark_chat_read_rounded
+                      : Icons.info_outline_rounded,
+                  size: 18,
+                  color: _sentViaFonnte
+                      ? AppColors.success
+                      : const Color(0xFFB45309),
+                ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  _sending
+                      ? 'Mengirim kode OTP ke WhatsApp via Fonnte...'
+                      : (_deliveryNotice ??
+                          'Kode OTP dikirim via WhatsApp (Fonnte).'),
+                  style: AppTextStyles.caption.copyWith(
+                    color: _sending
+                        ? AppColors.primary
+                        : (_sentViaFonnte
+                            ? AppColors.success
+                            : const Color(0xFF92400E)),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xl),
         Shake(trigger: _shake, child: _buildBoxes()),
         const SizedBox(height: AppSpacing.md),
         SizedBox(
-          height: 24,
+          height: 28,
           child: Center(
             child: Text(
               _error ?? '',
@@ -192,7 +304,7 @@ class _OtpPageState extends State<OtpPage> {
               ? TextButton(
                   onPressed: _resend,
                   child: Text(
-                    'Kirim ulang kode',
+                    'Kirim ulang kode ke WhatsApp',
                     style:
                         AppTextStyles.label.copyWith(color: AppColors.primary),
                   ),
@@ -206,68 +318,18 @@ class _OtpPageState extends State<OtpPage> {
         PinKeypad(
           onDigit: _onDigit,
           onBackspace: _onBackspace,
-          enabled: !_blocked,
+          enabled: !_blocked && !_sending,
         ),
-        const SizedBox(height: AppSpacing.sm),
-        Center(
-          child: Text(
-            'Mode demo: kode OTP adalah ${AuthConfig.demoOtp}',
-            style: AppTextStyles.caption.copyWith(color: AppColors.textTertiary),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildChannelSwitch() {
-    Widget chip(_Channel channel, IconData icon, String label) {
-      final selected = _channel == channel;
-      return Expanded(
-        child: GestureDetector(
-          onTap: () => setState(() => _channel = channel),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
-            decoration: BoxDecoration(
-              color: selected ? AppColors.surface : Colors.transparent,
-              borderRadius: AppRadius.mdAll,
-              boxShadow: selected ? AppShadows.card : null,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: AppSizes.iconMd - 2,
-                  color: selected ? AppColors.primary : AppColors.textSecondary,
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Text(
-                  label,
-                  style: AppTextStyles.label.copyWith(
-                    color:
-                        selected ? AppColors.primary : AppColors.textSecondary,
-                  ),
-                ),
-              ],
+        if (!_sentViaFonnte && !_sending) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Center(
+            child: Text(
+              'Fallback demo (saat token Fonnte belum aktif): ${AuthConfig.demoOtp}',
+              style: AppTextStyles.caption.copyWith(color: AppColors.textTertiary),
             ),
           ),
-        ),
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppColors.primaryLight,
-        borderRadius: AppRadius.lgAll,
-      ),
-      child: Row(
-        children: [
-          chip(_Channel.sms, Icons.sms_outlined, 'SMS'),
-          chip(_Channel.whatsapp, Icons.chat_outlined, 'WhatsApp'),
         ],
-      ),
+      ],
     );
   }
 
