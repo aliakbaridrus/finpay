@@ -63,7 +63,7 @@ void main() {
   });
 
   testWidgets(
-      'Splash muncul saat belum login lalu lanjut Onboarding -> Login -> Beranda',
+      'Splash muncul saat belum login lalu lanjut Onboarding -> Login -> OTP WhatsApp',
       (tester) async {
     AuthService.instance.isLoggedInNotifier.value = false;
 
@@ -84,7 +84,7 @@ void main() {
 
     expect(find.text('Selamat datang kembali'), findsOneWidget);
 
-    // Pindah ke tab Email lalu login sebagai Reza Pratama
+    // Pindah ke tab Email lalu login sebagai Reza Pratama -> lanjut ke Verifikasi OTP WhatsApp
     await tester.tap(find.text('Email'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -97,7 +97,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
 
-    expect(find.textContaining('Halo, Reza Pratama'), findsOneWidget);
+    expect(find.text('Verifikasi WhatsApp'), findsOneWidget);
   });
 
   testWidgets('Beranda menampilkan sapaan dan saldo', (tester) async {
