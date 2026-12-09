@@ -12,6 +12,8 @@ import '../../../data/services/account_service.dart';
 import '../../../data/services/midtrans_service.dart';
 import '../../../data/services/qris_service.dart';
 import '../../../data/services/transaction_service.dart';
+import '../../widgets/payment_bank_logos.dart';
+import '../../widgets/payment_card_wallet_logos.dart';
 
 /// Hasil transaksi dari jendela Midtrans Snap Simulator (sebagai jembatan pembayaran).
 class MidtransSnapBridgeResult {
@@ -490,11 +492,11 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
         _MethodOptionTile(
           title: 'Transfer bank',
           badges: const [
-            _BrandChip('BCA', Color(0xFF00529C)),
-            _BrandChip('mandiri', Color(0xFF003D79)),
-            _BrandChip('BNI', Color(0xFFF15A23)),
-            _BrandChip('BRI', Color(0xFF00529C)),
-            _BrandChip('Permata', Color(0xFF15803D)),
+            PaymentBankLogo(brand: PaymentBankBrand.bca),
+            PaymentBankLogo(brand: PaymentBankBrand.mandiri),
+            PaymentBankLogo(brand: PaymentBankBrand.bni),
+            PaymentBankLogo(brand: PaymentBankBrand.bri),
+            PaymentBankLogo(brand: PaymentBankBrand.permata),
           ],
           onTap: () {
             setState(() {
@@ -508,10 +510,10 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
         _MethodOptionTile(
           title: 'Kartu kredit/debit',
           badges: const [
-            _BrandChip('VISA', Color(0xFF1A1F71)),
-            _BrandChip('MC', Color(0xFFEB001B)),
-            _BrandChip('JCB', Color(0xFF0E4C96)),
-            _BrandChip('AMEX', Color(0xFF006FCF)),
+            PaymentCardLogo(brand: PaymentCardBrand.visa),
+            PaymentCardLogo(brand: PaymentCardBrand.mastercard),
+            PaymentCardLogo(brand: PaymentCardBrand.jcb),
+            PaymentCardLogo(brand: PaymentCardBrand.amex),
           ],
           onTap: () => setState(() {
             _step = _SnapStep.creditCard;
@@ -522,8 +524,8 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
         _MethodOptionTile(
           title: 'GoPay/QRIS',
           badges: const [
-            _BrandChip('GoPay', Color(0xFF00AED6)),
-            _BrandChip('QRIS', Color(0xFF0F172A)),
+            PaymentWalletLogo(brand: PaymentWalletBrand.gopay),
+            PaymentWalletLogo(brand: PaymentWalletBrand.qris),
           ],
           onTap: () {
             setState(() {
@@ -534,14 +536,8 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
           },
         ),
         const SizedBox(height: 16),
-        Center(
-          child: Text(
-            'Secure payments by Midtrans Sandbox',
-            style: AppTextStyles.caption.copyWith(
-              color: const Color(0xFF94A3B8),
-              fontSize: 11,
-            ),
-          ),
+        const Center(
+          child: MidtransSecurityFooter(showCardBadges: false),
         ),
       ],
     );
@@ -577,9 +573,16 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
             ),
             const Row(
               children: [
-                _BrandChip('VISA', Color(0xFF1A1F71)),
+                PaymentCardLogo(brand: PaymentCardBrand.visa, compact: true),
                 SizedBox(width: 4),
-                _BrandChip('MC', Color(0xFFEB001B)),
+                PaymentCardLogo(
+                  brand: PaymentCardBrand.mastercard,
+                  compact: true,
+                ),
+                SizedBox(width: 4),
+                PaymentCardLogo(brand: PaymentCardBrand.jcb, compact: true),
+                SizedBox(width: 4),
+                PaymentCardLogo(brand: PaymentCardBrand.amex, compact: true),
               ],
             ),
           ],
@@ -671,15 +674,7 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
           ],
         ),
         const SizedBox(height: 18),
-        Center(
-          child: Text(
-            'Secure payments by Midtrans',
-            style: AppTextStyles.caption.copyWith(
-              color: const Color(0xFF94A3B8),
-              fontSize: 11,
-            ),
-          ),
-        ),
+        const Center(child: MidtransSecurityFooter()),
         const SizedBox(height: 12),
         if (_statusNotice != null) ...[
           _buildPendingStatusBanner('Kartu Kredit/Debit Midtrans'),
@@ -731,17 +726,17 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
                 ],
               ),
             ),
-            const _BrandChip('gopay', Color(0xFF00AED6)),
+            const PaymentWalletLogo(
+              brand: PaymentWalletBrand.gopay,
+              bordered: false,
+            ),
           ],
         ),
         const SizedBox(height: 12),
-        Center(
-          child: Text(
-            'QRIS',
-            style: AppTextStyles.h3.copyWith(
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.5,
-            ),
+        const Center(
+          child: PaymentWalletLogo(
+            brand: PaymentWalletBrand.qris,
+            bordered: false,
           ),
         ),
         const SizedBox(height: 8),
@@ -914,7 +909,7 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
                   style: AppTextStyles.h3.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              _BrandChip(_selectedBank, _snapBlue),
+              PaymentBankLogo.fromCode(_selectedBank),
             ],
           )
         else ...[
@@ -937,24 +932,48 @@ class _MidtransSnapModalState extends State<_MidtransSnapModal> {
             runSpacing: 8,
             children: [
               for (final bank in banks)
-                ChoiceChip(
-                  label: Text(bank),
-                  selected: _selectedBank == bank,
-                  selectedColor: _snapNavy,
-                  labelStyle: TextStyle(
-                    color: _selectedBank == bank
-                        ? Colors.white
-                        : const Color(0xFF334155),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                  onSelected: (_) {
+                InkWell(
+                  onTap: () {
                     setState(() {
                       _selectedBank = bank;
                       _statusNotice = null;
                     });
                     _ensureLiveCharge('$bank Virtual Account');
                   },
+                  borderRadius: BorderRadius.circular(8),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _selectedBank == bank
+                          ? const Color(0xFFEFF6FF)
+                          : Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: _selectedBank == bank
+                            ? _snapNavy
+                            : const Color(0xFFE2E8F0),
+                        width: _selectedBank == bank ? 1.8 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        PaymentBankLogo.fromCode(bank, compact: true),
+                        if (_selectedBank == bank) ...[
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            size: 14,
+                            color: _snapNavy,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -1133,33 +1152,6 @@ class _MethodOptionTile extends StatelessWidget {
               color: Color(0xFF64748B),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BrandChip extends StatelessWidget {
-  const _BrandChip(this.label, this.color);
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
         ),
       ),
     );
