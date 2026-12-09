@@ -9,10 +9,11 @@ import '../../data/dummy/dummy_data.dart';
 import '../../data/services/account_service.dart';
 import '../../data/services/wallet_service.dart';
 import '../../shared/dialogs/widgets/midtrans_snap_simulator_dialog.dart';
-import '../../shared/widgets/app_card.dart';
-import '../../shared/widgets/pill_badge.dart';
+import '../../shared/widgets/payment_bank_logos.dart';
+import '../../shared/widgets/payment_card_wallet_logos.dart';
 
-/// Halaman Penuh 1: Isi Saldo FinPay terintegrasi Midtrans Sandbox & WalletService (Bagian Ali).
+/// Halaman Penuh 1: Isi Saldo FinPay bergaya Midtrans Snap modern
+/// terintegrasi Midtrans Sandbox & WalletService (Bagian Ali).
 class TopUpPage extends StatefulWidget {
   const TopUpPage({super.key});
 
@@ -21,83 +22,23 @@ class TopUpPage extends StatefulWidget {
 }
 
 class _TopUpPageState extends State<TopUpPage> {
+  static const Color _snapNavy = Color(0xFF0A2652);
+  static const Color _snapButtonDark = Color(0xFF333A48);
+  static const Color _snapBlue = Color(0xFF1D4ED8);
+
   int _selectedAmount = 100000;
   bool _isProcessing = false;
+  bool _showDetails = false;
   final TextEditingController _customAmountController =
       TextEditingController(text: '100000');
-  String _expandedMethod = 'QRIS (Semua Bank & E-Wallet)';
 
-  final List<int> _presetAmounts = [50000, 100000, 200000, 500000, 1000000];
-
-  String get _activePhoneDigits {
-    final raw = AccountService.instance.currentUser.phoneNumber.trim().isNotEmpty
-        ? AccountService.instance.currentUser.phoneNumber
-        : DummyData.phoneNumber;
-    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-    return digits.isNotEmpty ? digits : '000000000000';
-  }
-
-  String get _formattedPhoneSpaced {
-    final d = _activePhoneDigits;
-    final buf = StringBuffer();
-    for (var i = 0; i < d.length; i++) {
-      if (i > 0 && i % 4 == 0) buf.write(' ');
-      buf.write(d[i]);
-    }
-    return buf.toString();
-  }
-
-  List<Map<String, String>> get _vaMethods {
-    final spacedPhone = _formattedPhoneSpaced;
-    final rawPhone = _activePhoneDigits;
-    final bcaVa = '88012 $spacedPhone';
-    final mandiriVa = '88013 $spacedPhone';
-    final briVa = '88014 $spacedPhone';
-    final retailCode = 'FINPAY-$rawPhone';
-
-    return [
-      {
-        'name': 'QRIS (Semua Bank & E-Wallet)',
-        'code': 'QRIS-MIDTRANS-DYNAMIC',
-        'bank': 'QRIS',
-        'fee': 'Bebas Biaya • Instan 24 Jam via Midtrans QRIS',
-        'steps':
-            '1. Klik tombol Konfirmasi Top Up di bawah untuk membuat barcode QRIS\n2. Scan barcode QRIS dari m-BCA, Livin, BRImo, GoPay, OVO, atau DANA\n3. Konfirmasi pembayaran dan saldo FinPay otomatis masuk.',
-      },
-      {
-        'name': 'BCA Virtual Account',
-        'code': bcaVa,
-        'bank': 'BCA',
-        'fee': 'Bebas Biaya • Midtrans Sandbox',
-        'steps':
-            '1. Buka m-BCA > m-Transfer > BCA Virtual Account\n2. Masukkan nomor VA $bcaVa (atau gunakan nomor VA dinamis Midtrans)\n3. Masukkan nominal top up\n4. Masukkan PIN m-BCA & konfirmasi.',
-      },
-      {
-        'name': 'Mandiri Virtual Account',
-        'code': mandiriVa,
-        'bank': 'Mandiri',
-        'fee': 'Bebas Biaya • Midtrans Sandbox',
-        'steps':
-            '1. Buka Livin by Mandiri > Bayar > Multipayment\n2. Pilih FinPay Top Up (88013)\n3. Masukkan nomor VA $mandiriVa & nominal\n4. Konfirmasi transaksi.',
-      },
-      {
-        'name': 'BRI Virtual Account (BRIVA)',
-        'code': briVa,
-        'bank': 'BRI',
-        'fee': 'Bebas Biaya • Midtrans Sandbox',
-        'steps':
-            '1. Buka BRImo > Pembayaran > BRIVA\n2. Masukkan nomor BRIVA $briVa\n3. Masukkan nominal & konfirmasi dengan PIN.',
-      },
-      {
-        'name': 'Indomaret / Alfamart',
-        'code': retailCode,
-        'bank': 'Retail',
-        'fee': 'Biaya Admin Rp 1.500 • Midtrans Sandbox',
-        'steps':
-            '1. Tunjukkan kode $retailCode ke kasir Indomaret/Alfamart\n2. Sebutkan nominal top up\n3. Kasir akan memproses dan berikan bukti struk.',
-      },
-    ];
-  }
+  final List<int> _presetAmounts = const [
+    50000,
+    100000,
+    200000,
+    500000,
+    1000000,
+  ];
 
   @override
   void dispose() {
@@ -105,17 +46,28 @@ class _TopUpPageState extends State<TopUpPage> {
     super.dispose();
   }
 
-  Future<void> _confirmTopUp() async {
+  int get _effectiveAmount {
+    final parsed = int.tryParse(
+      _customAmountController.text
+          .replaceAll('.', '')
+          .replaceAll('Rp', '')
+          .trim(),
+    );
+    return parsed ?? _selectedAmount;
+  }
+
+  String get _activeAccountPhone {
+    final phone = AccountService.instance.currentUser.phoneNumber.trim();
+    if (phone.isNotEmpty) return phone;
+    return DummyData.phoneNumber.trim().isNotEmpty
+        ? DummyData.phoneNumber
+        : '-';
+  }
+
+  Future<void> _confirmTopUp({String? initialMethod}) async {
     if (_isProcessing) return;
 
-    final amount = int.tryParse(
-          _customAmountController.text
-              .replaceAll('.', '')
-              .replaceAll('Rp', '')
-              .trim(),
-        ) ??
-        _selectedAmount;
-
+    final amount = _effectiveAmount;
     if (amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Nominal top up harus lebih dari Rp 0.')),
@@ -123,12 +75,13 @@ class _TopUpPageState extends State<TopUpPage> {
       return;
     }
 
-    // Buka 3-screen Midtrans Snap Simulator sebagai jembatan pembayaran Top Up
+    // Buka Midtrans Snap Payment Dialog dengan alur live Sandbox yang sama
     final bridgeResult = await showMidtransSnapSimulator(
       context,
       merchantTitle: 'FinPay Top Up',
       amount: amount,
       recipientLabel: 'Saldo FinPay Cash (${DummyData.userName})',
+      initialMethod: initialMethod,
     );
     if (bridgeResult == null || !mounted) return;
 
@@ -168,7 +121,7 @@ class _TopUpPageState extends State<TopUpPage> {
               ),
               const SizedBox(height: AppSpacing.md),
               Text(
-                'Top Up Midtrans Berhasil! 🎉',
+                'Top Up Midtrans Berhasil!',
                 style: AppTextStyles.h2,
                 textAlign: TextAlign.center,
               ),
@@ -219,10 +172,12 @@ class _TopUpPageState extends State<TopUpPage> {
                     setState(() {});
                   },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
+                    backgroundColor: _snapNavy,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: const StadiumBorder(),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   child: const Text(
                     'Selesai',
@@ -245,303 +200,115 @@ class _TopUpPageState extends State<TopUpPage> {
 
   @override
   Widget build(BuildContext context) {
+    final amount = _effectiveAmount;
+
     return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.surface,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(
-            Icons.arrow_back_ios_new_rounded,
-            color: AppColors.textPrimary,
-          ),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text('Isi Saldo FinPay', style: AppTextStyles.h2),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: const Icon(
-              Icons.receipt_long_rounded,
-              color: AppColors.primary,
-            ),
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Membuka riwayat isi saldo...')),
-              );
-            },
-          ),
-        ],
-      ),
-      body: SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.all(AppSpacing.page),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Banner Saldo Aktif Hero Card
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.xl),
-              decoration: BoxDecoration(
-                gradient: AppColors.balanceGradient,
-                borderRadius: AppRadius.xlAll,
-                boxShadow: AppShadows.glow(AppColors.primary),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.account_balance_wallet_rounded,
-                            color: Colors.white70,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'SALDO CASH AKTIF',
-                            style: AppTextStyles.labelSmall.copyWith(
-                              color: Colors.white.withValues(alpha: 0.85),
-                              letterSpacing: 1,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      Text(
-                        CurrencyFormatter.rupiah(DummyData.cashBalance),
-                        style: AppTextStyles.displayLarge.copyWith(
-                          color: Colors.white,
-                          fontSize: 28,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const PillBadge(
-                    label: '● Midtrans Ready',
-                    backgroundColor: Colors.white24,
-                    foregroundColor: Colors.white,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.section),
-
-            // Pilihan Nominal Top Up & Custom Field Card
-            AppCard(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Nominal Isi Saldo', style: AppTextStyles.h3),
-                  const SizedBox(height: AppSpacing.sm),
-                  TextField(
-                    controller: _customAmountController,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    style: AppTextStyles.h2.copyWith(color: AppColors.primary),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(
-                        Icons.payments_rounded,
-                        color: AppColors.primary,
-                      ),
-                      labelText: 'Masukkan Nominal (Rp)',
-                      border: OutlineInputBorder(borderRadius: AppRadius.mdAll),
-                      filled: true,
-                      fillColor: AppColors.primarySoft,
-                    ),
-                    onChanged: (val) {
-                      final n = int.tryParse(val);
-                      if (n != null) setState(() => _selectedAmount = n);
-                    },
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    children: [
-                      for (final amt in _presetAmounts)
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _selectedAmount = amt;
-                              _customAmountController.text = amt.toString();
-                            });
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _selectedAmount == amt
-                                  ? AppColors.primary
-                                  : AppColors.surface,
-                              borderRadius: AppRadius.pillAll,
-                              border: Border.all(
-                                color: _selectedAmount == amt
-                                    ? AppColors.primary
-                                    : AppColors.border,
-                              ),
-                              boxShadow: _selectedAmount == amt
-                                  ? AppShadows.glow(AppColors.primary)
-                                  : null,
-                            ),
-                            child: Text(
-                              CurrencyFormatter.rupiah(amt),
-                              style: AppTextStyles.label.copyWith(
-                                color: _selectedAmount == amt
-                                    ? Colors.white
-                                    : AppColors.textPrimary,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.section),
-
-            // Accordion Pilihan Metode Top Up
-            Text(
-              'Metode Pembayaran (Midtrans Sandbox VA & Retail)',
-              style: AppTextStyles.h3,
-            ),
-            const SizedBox(height: AppSpacing.sm),
-
-            for (final m in _vaMethods) ...[
-              AppCard(
-                padding: EdgeInsets.zero,
-                child: ExpansionTile(
-                  key: Key(m['name']!),
-                  initiallyExpanded: _expandedMethod == m['name'],
-                  onExpansionChanged: (expanded) {
-                    if (expanded) setState(() => _expandedMethod = m['name']!);
-                  },
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: const BoxDecoration(
-                      color: AppColors.primaryLight,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.account_balance_rounded,
-                      color: AppColors.primary,
-                      size: 20,
-                    ),
-                  ),
-                  title: Text(
-                    m['name']!,
-                    style:
-                        AppTextStyles.body.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                  subtitle: Text(
-                    m['fee']!,
-                    style: AppTextStyles.caption.copyWith(
-                      color: AppColors.success,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+      backgroundColor: const Color(0xFFF1F5F9),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Material(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                clipBehavior: Clip.antiAlias,
+                elevation: 10,
+                shadowColor: const Color(0x1A0F172A),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    _buildSnapHeaderWithTotalCard(amount),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpacing.lg,
-                        0,
-                        AppSpacing.lg,
-                        AppSpacing.lg,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Divider(color: AppColors.border),
-                          const SizedBox(height: AppSpacing.sm),
-                          Container(
-                            padding: const EdgeInsets.all(AppSpacing.md),
-                            decoration: BoxDecoration(
-                              color: AppColors.primarySoft,
-                              borderRadius: AppRadius.mdAll,
-                              border: Border.all(
-                                color:
-                                    AppColors.primary.withValues(alpha: 0.2),
+                          _buildNominalInputSection(),
+                          const SizedBox(height: 18),
+                          Text(
+                            'Metode pembayaran',
+                            style: AppTextStyles.bodySmall.copyWith(
+                              color: const Color(0xFF64748B),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _SnapMethodRow(
+                            title: 'Transfer bank',
+                            logos: const [
+                              PaymentBankLogo(brand: PaymentBankBrand.bca),
+                              PaymentBankLogo(brand: PaymentBankBrand.mandiri),
+                              PaymentBankLogo(brand: PaymentBankBrand.bni),
+                              PaymentBankLogo(brand: PaymentBankBrand.bri),
+                              PaymentBankLogo(brand: PaymentBankBrand.permata),
+                            ],
+                            onTap: _isProcessing
+                                ? null
+                                : () => _confirmTopUp(initialMethod: 'bank'),
+                          ),
+                          const Divider(height: 24, color: Color(0xFFE2E8F0)),
+                          _SnapMethodRow(
+                            title: 'Kartu kredit/debit',
+                            logos: const [
+                              PaymentCardLogo(brand: PaymentCardBrand.visa),
+                              PaymentCardLogo(
+                                brand: PaymentCardBrand.mastercard,
+                              ),
+                              PaymentCardLogo(brand: PaymentCardBrand.jcb),
+                              PaymentCardLogo(brand: PaymentCardBrand.amex),
+                            ],
+                            onTap: _isProcessing
+                                ? null
+                                : () => _confirmTopUp(initialMethod: 'kartu'),
+                          ),
+                          const Divider(height: 24, color: Color(0xFFE2E8F0)),
+                          _SnapMethodRow(
+                            title: 'GoPay/QRIS',
+                            logos: const [
+                              PaymentWalletLogo(brand: PaymentWalletBrand.gopay),
+                              PaymentWalletLogo(brand: PaymentWalletBrand.qris),
+                            ],
+                            onTap: _isProcessing
+                                ? null
+                                : () => _confirmTopUp(initialMethod: 'qris'),
+                          ),
+                          const SizedBox(height: 20),
+                          const Center(
+                            child: MidtransSecurityFooter(
+                              showCardBadges: false,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: _isProcessing
+                                  ? null
+                                  : () => _confirmTopUp(),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _snapButtonDark,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 15,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              child: Text(
+                                _isProcessing
+                                    ? 'Memproses Midtrans...'
+                                    : 'Konfirmasi Top Up ${CurrencyFormatter.rupiah(amount)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                ),
                               ),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'NOMOR VIRTUAL ACCOUNT',
-                                      style: AppTextStyles.caption.copyWith(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      m['code']!,
-                                      style: AppTextStyles.h3.copyWith(
-                                        color: AppColors.primary,
-                                        letterSpacing: 1,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                ElevatedButton.icon(
-                                  onPressed: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Nomor VA ${m['code']} berhasil disalin!',
-                                        ),
-                                        duration: const Duration(seconds: 2),
-                                      ),
-                                    );
-                                  },
-                                  icon: const Icon(
-                                    Icons.copy_rounded,
-                                    size: 14,
-                                    color: Colors.white,
-                                  ),
-                                  label: const Text(
-                                    'Salin',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.primary,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 8,
-                                    ),
-                                    shape: const StadiumBorder(),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-                          Text(
-                            'Tata Cara Transfer:',
-                            style: AppTextStyles.label
-                                .copyWith(fontWeight: FontWeight.bold),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            m['steps']!,
-                            style:
-                                AppTextStyles.bodySmall.copyWith(height: 1.6),
                           ),
                         ],
                       ),
@@ -549,40 +316,366 @@ class _TopUpPageState extends State<TopUpPage> {
                   ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
-            ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
-            const SizedBox(height: AppSpacing.xl),
-
-            // Submit Button
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _isProcessing ? null : _confirmTopUp,
+  Widget _buildSnapHeaderWithTotalCard(int amount) {
+    return Stack(
+      children: [
+        Container(
+          height: 118,
+          color: _snapNavy,
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+          alignment: Alignment.topCenter,
+          child: Row(
+            children: [
+              IconButton(
+                onPressed: () => Navigator.pop(context),
                 icon: const Icon(
-                  Icons.add_circle_outline_rounded,
+                  Icons.arrow_back_ios_new_rounded,
                   color: Colors.white,
+                  size: 18,
                 ),
-                label: Text(
-                  _isProcessing
-                      ? 'Memproses ke Midtrans Sandbox...'
-                      : 'Konfirmasi Top Up ${CurrencyFormatter.rupiah(_selectedAmount)}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                    color: Colors.white,
+                tooltip: 'Kembali',
+              ),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'FP',
+                  style: AppTextStyles.label.copyWith(
+                    color: _snapNavy,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13,
                   ),
                 ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: const StadiumBorder(),
-                  elevation: 4,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Isi Saldo FinPay',
+                  style: AppTextStyles.h3.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Text(
+                  '● Midtrans',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 66, 16, 6),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x140F172A),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Total',
+                      style: AppTextStyles.caption.copyWith(
+                        color: const Color(0xFF64748B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    RichText(
+                      text: TextSpan(
+                        style: AppTextStyles.caption.copyWith(
+                          color: const Color(0xFF64748B),
+                        ),
+                        children: [
+                          const TextSpan(text: 'Saldo aktif '),
+                          TextSpan(
+                            text: CurrencyFormatter.rupiah(
+                              DummyData.cashBalance,
+                            ),
+                            style: const TextStyle(
+                              color: _snapBlue,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      CurrencyFormatter.rupiah(amount),
+                      style: AppTextStyles.displayMedium.copyWith(
+                        color: const Color(0xFF0F172A),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 26,
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => setState(() => _showDetails = !_showDetails),
+                      borderRadius: BorderRadius.circular(20),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          _showDetails
+                              ? Icons.keyboard_arrow_up_rounded
+                              : Icons.keyboard_arrow_down_rounded,
+                          color: const Color(0xFF475569),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  'Tujuan FinPay Cash • $_activeAccountPhone',
+                  style: AppTextStyles.caption.copyWith(
+                    color: const Color(0xFF94A3B8),
+                    fontSize: 11,
+                  ),
+                ),
+                if (_showDetails) ...[
+                  const Divider(height: 16, color: Color(0xFFE2E8F0)),
+                  _TopUpDetailRow(
+                    label: 'Penerima',
+                    value: DummyData.userName.isNotEmpty
+                        ? DummyData.userName
+                        : 'Pengguna FinPay',
+                  ),
+                  const _TopUpDetailRow(
+                    label: 'Gateway',
+                    value: 'Midtrans Sandbox Live',
+                  ),
+                  const _TopUpDetailRow(
+                    label: 'Biaya Admin',
+                    value: 'Gratis (Rp 0)',
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildNominalInputSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Nominal Isi Saldo',
+          style: AppTextStyles.caption.copyWith(
+            color: const Color(0xFF475569),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _customAmountController,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          style: AppTextStyles.h3.copyWith(
+            color: _snapNavy,
+            fontWeight: FontWeight.w800,
+          ),
+          decoration: InputDecoration(
+            prefixText: 'Rp ',
+            prefixStyle: AppTextStyles.h3.copyWith(
+              color: const Color(0xFF64748B),
+              fontWeight: FontWeight.w700,
+            ),
+            hintText: '100000',
+            isDense: true,
+            filled: true,
+            fillColor: const Color(0xFFF8FAFC),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: _snapNavy, width: 1.5),
+            ),
+          ),
+          onChanged: (val) {
+            final n = int.tryParse(val);
+            if (n != null) setState(() => _selectedAmount = n);
+          },
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final amt in _presetAmounts)
+              InkWell(
+                onTap: () {
+                  setState(() {
+                    _selectedAmount = amt;
+                    _customAmountController.text = amt.toString();
+                  });
+                },
+                borderRadius: BorderRadius.circular(20),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _selectedAmount == amt
+                        ? _snapNavy
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: _selectedAmount == amt
+                          ? _snapNavy
+                          : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  child: Text(
+                    CurrencyFormatter.rupiah(amt),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _selectedAmount == amt
+                          ? Colors.white
+                          : const Color(0xFF334155),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _SnapMethodRow extends StatelessWidget {
+  const _SnapMethodRow({
+    required this.title,
+    required this.logos,
+    required this.onTap,
+  });
+
+  final String title;
+  final List<Widget> logos;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: AppTextStyles.body.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF1E293B),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: logos,
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: Color(0xFF64748B),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TopUpDetailRow extends StatelessWidget {
+  const _TopUpDetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: AppTextStyles.caption),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              style: AppTextStyles.caption.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ),
     );
   }
