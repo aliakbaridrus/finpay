@@ -4,6 +4,7 @@ import 'package:finpay/data/services/account_service.dart';
 import 'package:finpay/data/services/auth_service.dart';
 import 'package:finpay/data/services/transaction_service.dart';
 import 'package:finpay/data/services/wallet_service.dart';
+import 'package:finpay/features/services/top_up_page.dart';
 import 'package:finpay/shared/dialogs/widgets/midtrans_snap_simulator_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -300,6 +301,45 @@ void main() {
         expect(result, isNotNull);
         expect(result!.paymentMethod, 'GoPay/QRIS');
         expect(result!.order.amount, 350000);
+      },
+    );
+
+    testWidgets(
+      'TopUpPage merender kartu bergaya Midtrans Snap dengan logo bank, kartu, dan GoPay/QRIS',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          const MaterialApp(home: TopUpPage()),
+        );
+        await tester.pump();
+
+        expect(find.text('Isi Saldo FinPay'), findsOneWidget);
+        expect(find.text('Metode pembayaran'), findsOneWidget);
+        expect(find.text('Transfer bank'), findsOneWidget);
+        expect(find.text('Kartu kredit/debit'), findsOneWidget);
+        expect(find.text('GoPay/QRIS'), findsOneWidget);
+
+        // Pastikan logo bank, kartu, dan e-wallet tampil
+        expect(find.text('BCA'), findsOneWidget);
+        expect(find.text('mandiri'), findsOneWidget);
+        expect(find.text('BNI'), findsOneWidget);
+        expect(find.text('BANK BRI'), findsOneWidget);
+        expect(find.text('Permata'), findsOneWidget);
+        expect(find.text('VISA'), findsOneWidget);
+        expect(find.text('AMEX'), findsOneWidget);
+        expect(find.text('gopay'), findsOneWidget);
+        expect(find.text('QRIS'), findsOneWidget);
+
+        // Ketuk Transfer bank -> langsung buka dialog Midtrans di langkah Transfer bank
+        await tester.tap(find.text('Transfer bank'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('FinPay Top Up'), findsOneWidget);
+        expect(find.text('Saya sudah bayar'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });
