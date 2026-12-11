@@ -28,9 +28,14 @@ import '../../shared/widgets/pill_badge.dart';
 /// 4. Audit Payment Gateway Midtrans Sandbox
 /// 5. Pusat Verifikasi Identitas (KYC) Pengguna
 class AdminDashboardPage extends StatefulWidget {
-  const AdminDashboardPage({super.key, this.onSwitchToMobile});
+  const AdminDashboardPage({
+    super.key,
+    this.onSwitchToMobile,
+    this.onLogout,
+  });
 
   final VoidCallback? onSwitchToMobile;
+  final VoidCallback? onLogout;
 
   @override
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
@@ -143,7 +148,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           'nik': u.nik,
           'tier': u.membership,
           'kycStatus': _kycOverrides[u.userId] ?? u.kycStatus,
-          'isBlocked': _blockedOverrides[u.userId] ?? false,
+          'isBlocked': _blockedOverrides[u.userId] ?? u.isBlocked,
         };
       }
     }
@@ -159,7 +164,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         'nik': active.nik,
         'tier': active.membership,
         'kycStatus': _kycOverrides[active.userId] ?? active.kycStatus,
-        'isBlocked': _blockedOverrides[active.userId] ?? false,
+        'isBlocked': _blockedOverrides[active.userId] ?? active.isBlocked,
       };
     }
 
@@ -515,7 +520,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               const SizedBox(width: 12),
 
               // Tombol Switch Preview Mobile App
-              if (widget.onSwitchToMobile != null)
+              if (widget.onSwitchToMobile != null) ...[
                 OutlinedButton.icon(
                   onPressed: widget.onSwitchToMobile,
                   icon: const Icon(Icons.phone_android_rounded, size: 16),
@@ -524,7 +529,29 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                     foregroundColor: AppColors.primary,
                     side: const BorderSide(color: AppColors.primary),
                     shape: const StadiumBorder(),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+
+              // Tombol Keluar Portal Admin
+              if (widget.onLogout != null)
+                OutlinedButton.icon(
+                  onPressed: widget.onLogout,
+                  icon: const Icon(Icons.logout_rounded, size: 16),
+                  label: const Text('Keluar Admin'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    side: const BorderSide(color: AppColors.danger),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
                   ),
                 ),
             ],
@@ -1139,22 +1166,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
                                     tooltip: user['isBlocked'] == true
                                         ? 'Buka Blokir'
                                         : 'Bekukan Akun',
-                                    onPressed: () {
-                                      final uid = user['id'] as String;
-                                      final nextBlocked =
-                                          !(user['isBlocked'] == true);
-                                      setState(() {
-                                        _blockedOverrides[uid] = nextBlocked;
-                                      });
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            'Status akun ${user['name']} diperbarui.',
-                                          ),
-                                        ),
-                                      );
-                                    },
+                                    onPressed: () => _handleToggleBlockUser(
+                                      userId: user['id'] as String,
+                                      userName: user['name'] as String,
+                                      nextBlocked: !(user['isBlocked'] == true),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1864,6 +1880,49 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _handleToggleBlockUser({
+    required String userId,
+    required String userName,
+    required bool nextBlocked,
+  }) async {
+    final matchedProfile = _firestoreUsers
+        .where((u) => u.userId == userId)
+        .firstOrNull;
+
+    setState(() {
+      _blockedOverrides[userId] = nextBlocked;
+    });
+
+    final updated = await AuthService.instance.updateBlockedStatusForUser(
+      userId: userId,
+      isBlocked: nextBlocked,
+      fallbackProfile: matchedProfile,
+    );
+    if (updated != null) {
+      final idx = _firestoreUsers.indexWhere((u) => u.userId == userId);
+      if (idx >= 0) {
+        final nextUsers = List<UserProfileModel>.from(_firestoreUsers);
+        nextUsers[idx] = updated;
+        _firestoreUsers = nextUsers;
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          backgroundColor: nextBlocked ? AppColors.danger : AppColors.success,
+          content: Text(
+            nextBlocked
+                ? 'Akun $userName dibekukan (login & transaksi ditolak, tersimpan ke Firebase).'
+                : 'Blokir akun $userName dibuka (tersimpan ke Firebase).',
+          ),
+        ),
+      );
   }
 
   Future<void> _handleKycDecision({
