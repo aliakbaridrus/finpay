@@ -174,7 +174,7 @@ class _LoginPageState extends State<LoginPage> {
     setState(() {
       _loading = false;
       _shake++;
-      _formError =
+      _formError = AuthService.instance.lastLoginError ??
           '${_phoneMode ? 'Nomor HP' : 'Email'} atau password salah.';
     });
   }
