@@ -362,6 +362,13 @@ class _HomePageState extends State<HomePage> {
             expense: summary.totalExpense,
             incomeNote: summary.incomeGrowthLabel,
             expenseNote: summary.expenseRatioLabel,
+            onDetailTap: () {
+              ServiceNavigationHelper.openService(
+                context,
+                'Cash Flow',
+                onStateChanged: _refresh,
+              );
+            },
           ),
         ),
         const SizedBox(height: AppSpacing.md),
