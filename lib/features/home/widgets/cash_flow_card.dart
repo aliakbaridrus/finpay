@@ -16,12 +16,14 @@ class CashFlowCard extends StatelessWidget {
     required this.expense,
     required this.incomeNote,
     required this.expenseNote,
+    this.onDetailTap,
   });
 
   final int income;
   final int expense;
   final String incomeNote;
   final String expenseNote;
+  final VoidCallback? onDetailTap;
 
   double get _incomeRatio {
     final total = income + expense;
@@ -91,7 +93,7 @@ class CashFlowCard extends StatelessWidget {
           ),
         ),
         TextButton(
-          onPressed: () {},
+          onPressed: onDetailTap,
           style: TextButton.styleFrom(
             minimumSize: Size.zero,
             padding: const EdgeInsets.symmetric(
