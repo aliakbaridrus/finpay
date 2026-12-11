@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'core/theme/app_theme.dart';
 import 'data/services/auth_service.dart';
-import 'features/admin/admin_dashboard_page.dart';
+import 'features/admin/admin_login_gate.dart';
 import 'features/auth/pages/login_page.dart';
 import 'features/auth/pages/splash_page.dart';
 import 'features/main/main_page.dart';
@@ -49,7 +49,7 @@ class FinPayApp extends StatelessWidget {
             ? '/'
             : initialRouteName;
         final WidgetBuilder builder = switch (routeName) {
-          '/admin' => (_) => const AdminDashboardPage(),
+          '/admin' => (_) => const AdminLoginGate(),
           '/login' => (_) => const LoginPage(),
           '/splash' => (_) => const SplashPage(),
           _ => (_) => const _AuthGate(),
@@ -65,7 +65,7 @@ class FinPayApp extends StatelessWidget {
         '/': (context) => const _AuthGate(),
         '/splash': (context) => const SplashPage(),
         '/login': (context) => const LoginPage(),
-        '/admin': (context) => const AdminDashboardPage(),
+        '/admin': (context) => const AdminLoginGate(),
       },
     );
   }
