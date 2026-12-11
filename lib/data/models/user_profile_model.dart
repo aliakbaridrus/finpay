@@ -23,6 +23,7 @@ class UserProfileModel {
     this.language = 'Indonesia',
     this.virtualCardFrozen = false,
     this.virtualCardOnlineEnabled = true,
+    this.isBlocked = false,
     this.updatedAt,
   });
 
@@ -48,6 +49,7 @@ class UserProfileModel {
   final String language;
   final bool virtualCardFrozen;
   final bool virtualCardOnlineEnabled;
+  final bool isBlocked;
   final DateTime? updatedAt;
 
   static String resolveMembershipTier(int points) {
@@ -88,6 +90,7 @@ class UserProfileModel {
     String? language,
     bool? virtualCardFrozen,
     bool? virtualCardOnlineEnabled,
+    bool? isBlocked,
     DateTime? updatedAt,
   }) {
     return UserProfileModel(
@@ -114,6 +117,7 @@ class UserProfileModel {
       virtualCardFrozen: virtualCardFrozen ?? this.virtualCardFrozen,
       virtualCardOnlineEnabled:
           virtualCardOnlineEnabled ?? this.virtualCardOnlineEnabled,
+      isBlocked: isBlocked ?? this.isBlocked,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -142,6 +146,7 @@ class UserProfileModel {
       'language': language,
       'virtualCardFrozen': virtualCardFrozen,
       'virtualCardOnlineEnabled': virtualCardOnlineEnabled,
+      'isBlocked': isBlocked,
       'updatedAt': (updatedAt ?? DateTime.now()).toIso8601String(),
     };
   }
@@ -172,6 +177,7 @@ class UserProfileModel {
       virtualCardFrozen: (map['virtualCardFrozen'] as bool?) ?? false,
       virtualCardOnlineEnabled:
           (map['virtualCardOnlineEnabled'] as bool?) ?? true,
+      isBlocked: (map['isBlocked'] as bool?) ?? false,
       updatedAt: map['updatedAt'] != null
           ? DateTime.tryParse(map['updatedAt'].toString())
           : null,
