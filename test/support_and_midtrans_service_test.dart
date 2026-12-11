@@ -4,7 +4,9 @@ import 'package:finpay/data/services/auth_service.dart';
 import 'package:finpay/data/services/midtrans_service.dart';
 import 'package:finpay/data/services/support_chat_service.dart';
 import 'package:finpay/data/services/transaction_service.dart';
+import 'package:finpay/data/services/wallet_service.dart';
 import 'package:finpay/features/admin/admin_dashboard_page.dart';
+import 'package:finpay/features/admin/admin_login_gate.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -267,6 +269,119 @@ void main() {
         await tester.pump();
 
         expect(find.textContaining('disetujui'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AdminLoginGate menolak password salah, membuka dashboard saat benar, dan logout kembali ke login',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light,
+            home: const AdminLoginGate(),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('FinPay Admin Portal'), findsOneWidget);
+        expect(find.text('FinPay Admin'), findsNothing);
+
+        // Password salah wajib ditolak
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(0), AdminAuthConfig.adminEmail);
+        await tester.enterText(fields.at(1), 'salah123');
+        await tester.tap(find.text('Masuk Portal Admin'));
+        await tester.pump();
+
+        expect(find.textContaining('Email atau password admin salah'), findsOneWidget);
+        expect(find.text('FinPay Admin'), findsNothing);
+
+        // Kredensial valid membuka AdminDashboardPage
+        await tester.enterText(fields.at(1), AdminAuthConfig.adminPassword);
+        await tester.tap(find.text('Masuk Portal Admin'));
+        await tester.pump();
+
+        expect(find.text('FinPay Admin'), findsOneWidget);
+        expect(find.text('Keluar Admin'), findsOneWidget);
+
+        // Logout mengembalikan ke layar login admin
+        await tester.tap(find.text('Keluar Admin'));
+        await tester.pump();
+        expect(find.text('FinPay Admin Portal'), findsOneWidget);
+      },
+    );
+
+    test(
+      'updateBlockedStatusForUser menolak login dan transaksi saat user diblokir lalu normal kembali saat dibuka',
+      () async {
+        final blockedTarget = await AuthService.instance.register(
+          fullName: 'Deni Blocked Test',
+          email: 'deni.blocked@test.id',
+          phoneNumber: '081266665555',
+          password: 'password123',
+          pin: '123456',
+          initialCash: 500000,
+        );
+
+        await AuthService.instance.updateBlockedStatusForUser(
+          userId: blockedTarget.userId,
+          isBlocked: true,
+        );
+
+        // Transaksi keluar wajib ditolak saat akun diblokir
+        await expectLater(
+          () => WalletService.instance.transferMoney(
+            recipient: '0812-9988-7766 (Budi)',
+            amount: 50000,
+            isBankTransfer: false,
+            timeFormatted: '11:20',
+          ),
+          throwsA(
+            isA<Exception>().having(
+              (e) => e.toString(),
+              'message',
+              contains('diblokir'),
+            ),
+          ),
+        );
+
+        // Login via email/password & loginWithIdentifier juga wajib ditolak
+        await expectLater(
+          () => AuthService.instance.login(
+            email: 'deni.blocked@test.id',
+            password: 'password123',
+          ),
+          throwsA(
+            isA<Exception>().having(
+              (e) => e.toString(),
+              'message',
+              contains('diblokir'),
+            ),
+          ),
+        );
+
+        final idRes = await AuthService.instance.loginWithIdentifier(
+          identifier: 'deni.blocked@test.id',
+          secret: 'password123',
+        );
+        expect(idRes, isNull);
+        expect(AuthService.instance.lastLoginError, contains('diblokir'));
+
+        // Buka blokir -> login kembali berhasil
+        await AuthService.instance.updateBlockedStatusForUser(
+          userId: blockedTarget.userId,
+          isBlocked: false,
+        );
+        final unblockedRes = await AuthService.instance.loginWithIdentifier(
+          identifier: 'deni.blocked@test.id',
+          secret: 'password123',
+        );
+        expect(unblockedRes, isNotNull);
+        expect(unblockedRes!.isBlocked, isFalse);
       },
     );
   });
