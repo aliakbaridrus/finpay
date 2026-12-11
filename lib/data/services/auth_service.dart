@@ -82,6 +82,7 @@ class AuthService {
 
   UserProfileModel get currentUser => currentUserNotifier.value;
   bool get isLoggedIn => isLoggedInNotifier.value;
+  String? lastLoginError;
   List<UserProfileModel> get localUsers =>
       _localUsers.values.map((entry) => entry.profile).toList();
 
@@ -443,7 +444,18 @@ class AuthService {
           existing.password != password) {
         throw Exception('Password yang kamu masukkan salah.');
       }
+      if (existing.profile.isBlocked) {
+        throw Exception(
+          'Akun kamu sedang diblokir oleh Admin FinPay. Hubungi Customer Support untuk bantuan.',
+        );
+      }
       final restored = await _restoreExistingUserSession(existing.profile);
+      if (restored.isBlocked) {
+        isLoggedInNotifier.value = false;
+        throw Exception(
+          'Akun kamu sedang diblokir oleh Admin FinPay. Hubungi Customer Support untuk bantuan.',
+        );
+      }
       _applyActiveUser(restored);
       _saveCurrentSessionSnapshot();
       if (restored.userId == 'finpay_user_01') {
@@ -462,6 +474,11 @@ class AuthService {
           firestoreUser.password != 'password123' &&
           firestoreUser.password != password) {
         throw Exception('Password yang kamu masukkan salah.');
+      }
+      if (firestoreUser.isBlocked) {
+        throw Exception(
+          'Akun kamu sedang diblokir oleh Admin FinPay. Hubungi Customer Support untuk bantuan.',
+        );
       }
       _localUsers[cleanEmail] = (password: password, profile: firestoreUser);
       final restored = await _restoreExistingUserSession(firestoreUser);
@@ -492,6 +509,7 @@ class AuthService {
     required String identifier,
     required String secret,
   }) async {
+    lastLoginError = null;
     final cleanId = identifier.trim();
     if (cleanId.isEmpty || secret.trim().length < 6) return null;
 
@@ -543,12 +561,24 @@ class AuthService {
       return null;
     }
 
+    if (matchedProfile.isBlocked) {
+      lastLoginError =
+          'Akun kamu sedang diblokir oleh Admin FinPay. Hubungi Customer Support untuk bantuan.';
+      return null;
+    }
+
     _localUsers[matchedProfile.email.toLowerCase()] = (
       password: storedPassword ?? matchedProfile.password,
       profile: matchedProfile,
     );
 
     final restored = await _restoreExistingUserSession(matchedProfile);
+    if (restored.isBlocked) {
+      isLoggedInNotifier.value = false;
+      lastLoginError =
+          'Akun kamu sedang diblokir oleh Admin FinPay. Hubungi Customer Support untuk bantuan.';
+      return null;
+    }
     _applyActiveUser(restored);
     _saveCurrentSessionSnapshot();
     if (restored.userId == 'finpay_user_01') {
@@ -993,6 +1023,57 @@ class AuthService {
       membership:
           status == 'Terverifikasi' ? 'FinPay Premier' : target.membership,
       maxDailyLimit: status == 'Terverifikasi' ? 50000000 : target.maxDailyLimit,
+      updatedAt: DateTime.now(),
+    );
+
+    final emailKey = updated.email.trim().toLowerCase();
+    if (emailKey.isNotEmpty && _localUsers.containsKey(emailKey)) {
+      _localUsers[emailKey] = (
+        password: _localUsers[emailKey]!.password,
+        profile: updated,
+      );
+    }
+    final snap = _userSnapshots[updated.userId];
+    if (snap != null) {
+      snap.profile = updated;
+    }
+    if (currentUser.userId == updated.userId) {
+      _updateCurrentUserState(updated);
+    }
+
+    await AccountService.instance.syncUserProfileToFirestore(updated);
+    return updated;
+  }
+
+  /// Memperbarui status blokir (`isBlocked`) untuk user tertentu dari Dashboard Admin
+  /// dan menyinkronkannya langsung ke dokumen `users/{userId}` di Firebase Firestore.
+  Future<UserProfileModel?> updateBlockedStatusForUser({
+    required String userId,
+    required bool isBlocked,
+    UserProfileModel? fallbackProfile,
+  }) async {
+    UserProfileModel? target;
+    if (currentUser.userId == userId) {
+      target = currentUser;
+    } else {
+      for (final entry in _localUsers.values) {
+        if (entry.profile.userId == userId) {
+          target = entry.profile;
+          break;
+        }
+      }
+      target ??= fallbackProfile;
+      if (target == null) {
+        final fetched = await AccountService.instance.fetchUserProfile(userId);
+        if (fetched.userId == userId && fetched.fullName.trim().isNotEmpty) {
+          target = fetched;
+        }
+      }
+    }
+    if (target == null) return null;
+
+    final updated = target.copyWith(
+      isBlocked: isBlocked,
       updatedAt: DateTime.now(),
     );
 
