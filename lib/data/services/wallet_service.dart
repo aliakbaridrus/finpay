@@ -67,6 +67,15 @@ class WalletService {
     return (limit - todayOutgoingTotal).clamp(0, limit);
   }
 
+  /// Memastikan akun pengguna aktif tidak sedang diblokir oleh Admin FinPay.
+  void ensureAccountNotBlocked() {
+    if (AccountService.instance.currentUser.isBlocked) {
+      throw Exception(
+        'Akun kamu sedang diblokir oleh Admin FinPay. Transaksi tidak dapat diproses.',
+      );
+    }
+  }
+
   /// Memvalidasi apakah nominal transaksi keluar masih dalam batas limit harian pengguna.
   void validateDailyLimit(int amount) {
     final limit = AccountService.instance.currentUser.dailyLimit;
@@ -118,6 +127,7 @@ class WalletService {
     required String paymentMethod,
     required String timeFormatted,
   }) async {
+    ensureAccountNotBlocked();
     // 1. Buat transaksi Snap di Midtrans Sandbox
     final order = await MidtransService.instance.createSnapTransaction(
       userId: FirebaseFirestoreConfig.defaultUserId,
@@ -224,6 +234,7 @@ class WalletService {
     String? midtransMethod,
   }) async {
     final cleanRecipient = recipient.trim();
+    ensureAccountNotBlocked();
     if (cleanRecipient.isEmpty) {
       throw Exception('Penerima transfer wajib diisi.');
     }
@@ -439,6 +450,7 @@ class WalletService {
     bool isPeerTransfer = false,
     int adminFee = 0,
   }) async {
+    ensureAccountNotBlocked();
     if (amount <= 0) {
       throw Exception('Nominal pembayaran QRIS harus lebih dari Rp 0.');
     }
@@ -720,6 +732,7 @@ class WalletService {
     required String channelName,
     required String timeFormatted,
   }) async {
+    ensureAccountNotBlocked();
     if (amount <= 0) {
       throw Exception('Nominal tarik tunai harus lebih dari Rp 0.');
     }
@@ -763,6 +776,7 @@ class WalletService {
     required String goalTitle,
     required String timeFormatted,
   }) async {
+    ensureAccountNotBlocked();
     if (amount <= 0) {
       throw Exception('Nominal setoran tabungan harus lebih dari Rp 0.');
     }
